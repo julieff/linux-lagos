@@ -18,6 +18,57 @@
 		serial0 = &uart0;
 	};
 
+	/*
+	 * From the stock device tree: battery0_profile_t2 (25 C). The charge
+	 * limits are kept below stock's 4.5 V and 2.4 A.
+	 */
+	battery: battery {
+		compatible = "simple-battery";
+		charge-full-design-microamp-hours = <5200000>;
+		voltage-min-design-microvolt = <3400000>;
+		voltage-max-design-microvolt = <4500000>;
+		constant-charge-voltage-max-microvolt = <4400000>;
+		constant-charge-current-max-microamp = <1000000>;
+		precharge-current-microamp = <180000>;
+		charge-term-current-microamp = <180000>;
+		ocv-capacity-celsius = <25>;
+		ocv-capacity-table-0 =
+			<4454000 100>, <4428763 99>, <4411556 98>, <4396470 97>, <4384185 96>,
+			<4372105 95>, <4360877 94>, <4349601 93>, <4337674 92>, <4326426 91>,
+			<4314953 90>, <4302758 89>, <4290398 88>, <4277940 87>, <4265126 86>,
+			<4252854 85>, <4240241 84>, <4227486 83>, <4215211 82>, <4203038 81>,
+			<4190385 80>, <4177776 79>, <4165890 78>, <4154130 77>, <4142048 76>,
+			<4130400 75>, <4118624 74>, <4107039 73>, <4095759 72>, <4084569 71>,
+			<4073946 70>, <4063140 69>, <4052630 68>, <4042404 67>, <4032145 66>,
+			<4021904 65>, <4011703 64>, <4002203 63>, <3993035 62>, <3983283 61>,
+			<3973727 60>, <3963745 59>, <3952376 58>, <3940742 57>, <3928913 56>,
+			<3916959 55>, <3906207 54>, <3896883 53>, <3888431 52>, <3880469 51>,
+			<3873200 50>, <3866764 49>, <3860676 48>, <3854821 47>, <3849404 46>,
+			<3844303 45>, <3839212 44>, <3834323 43>, <3829728 42>, <3825155 41>,
+			<3821097 40>, <3817555 39>, <3814007 38>, <3810495 37>, <3806878 36>,
+			<3803615 35>, <3800578 34>, <3797575 33>, <3794507 32>, <3791718 31>,
+			<3789301 30>, <3786332 29>, <3783333 28>, <3780532 27>, <3777933 26>,
+			<3773850 25>, <3769501 24>, <3764759 23>, <3760678 22>, <3756578 21>,
+			<3752839 20>, <3749364 19>, <3744793 18>, <3739081 17>, <3732723 16>,
+			<3727180 15>, <3721031 14>, <3714033 13>, <3706109 12>, <3699949 11>,
+			<3696851 10>, <3694318 9>, <3691210 8>, <3687415 7>, <3679754 6>,
+			<3658002 5>, <3613209 4>, <3545913 3>, <3490468 2>, <3369584 1>,
+			<3320000 0>;
+	};
+
+	/*
+	 * A 10k sensor with 24k to 2.8 V: fitted to the voltage and temperature
+	 * pairs the stock kernel logs (816 mV at 25 C, 717 mV at 30 C).
+	 */
+	battery_thermistor: thermistor-battery {
+		compatible = "murata,ncp15xh103";
+		io-channels = <&pmic_adc MT6358_AUXADC_BAT_TEMP>;
+		pullup-uv = <2800000>;
+		pullup-ohm = <24000>;
+		pulldown-ohm = <0>;
+		#io-channel-cells = <0>;
+	};
+
 	chosen {
 		#address-cells = <2>;
 		#size-cells = <2>;
@@ -141,6 +192,16 @@
 	pinctrl-1 = <&mmc0_uhs_pins>;
 	pinctrl-names = "default", "state_uhs";
 
+	status = "okay";
+};
+
+&mt6358gauge {
+	io-channels = <&pmic_adc MT6358_AUXADC_BATADC>, <&battery_thermistor>;
+	io-channel-names = "voltage", "temp";
+	monitored-battery = <&battery>;
+	/* Stock: R_FG_VALUE 5, CAR_TUNE_VALUE 100 (that is, no correction). */
+	shunt-resistor-micro-ohms = <5000>;
+	mediatek,car-tune-value = <1000>;
 	status = "okay";
 };
 

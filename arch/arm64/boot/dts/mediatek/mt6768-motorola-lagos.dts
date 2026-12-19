@@ -101,6 +101,18 @@
 		i2c-gpio,delay-us = <5>;
 		#address-cells = <1>;
 		#size-cells = <0>;
+
+		/* An SGM41512SD, which the SGM41542 driver handles. */
+		charger: charger@1a {
+			compatible = "sgmicro,sgm41542";
+			reg = <0x1a>;
+			interrupts-extended = <&pio 20 IRQ_TYPE_EDGE_FALLING>;
+			monitored-battery = <&battery>;
+			/* A computer's USB port: stock draws no more. */
+			input-current-limit-microamp = <500000>;
+			pinctrl-0 = <&charger_pins>;
+			pinctrl-names = "default";
+		};
 	};
 
 	reserved-memory {
@@ -199,6 +211,7 @@
 	io-channels = <&pmic_adc MT6358_AUXADC_BATADC>, <&battery_thermistor>;
 	io-channel-names = "voltage", "temp";
 	monitored-battery = <&battery>;
+	power-supplies = <&charger>;
 	/* Stock: R_FG_VALUE 5, CAR_TUNE_VALUE 100 (that is, no correction). */
 	shunt-resistor-micro-ohms = <5000>;
 	mediatek,car-tune-value = <1000>;
@@ -235,6 +248,20 @@
 };
 
 &pio {
+	charger_pins: charger-pins {
+		pins-en {
+			pinmux = <PINMUX_GPIO166__FUNC_GPIO166>;
+			output-low;
+			bias-disable;
+		};
+
+		pins-int {
+			pinmux = <PINMUX_GPIO20__FUNC_GPIO20>;
+			input-enable;
+			bias-pull-up;
+		};
+	};
+
 	keyboard_pins: keyboard-pins {
 		pins-col {
 			pinmux = <PINMUX_GPIO93__FUNC_KPCOL0>;

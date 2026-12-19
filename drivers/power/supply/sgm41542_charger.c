@@ -715,12 +715,10 @@ static int sgm4154x_charger_get_property(struct power_supply *psy,
 static irqreturn_t sgm4154x_irq_handler_thread(int irq, void *private)
 {
 	struct sgm4154x_device *sgm = private;
-	struct sgm4154x_state oldstate, state;
+	struct sgm4154x_state state;
 	int ret;
 
 	guard(mutex)(&sgm->lock);
-
-	oldstate = sgm->state;
 
 	ret = sgm4154x_get_state(sgm, &state);
 	if (ret) {
@@ -730,17 +728,16 @@ static irqreturn_t sgm4154x_irq_handler_thread(int irq, void *private)
 
 	sgm->state = state;
 
-	if (state.vbus_gd && !oldstate.vbus_gd) {
-		if (sgm->init_data.ilim >= SGM4154X_DEFAULT_INPUT_CUR) {
-			ret = sgm4154x_set_input_curr_lim(sgm, sgm->init_data.ilim);
-			if (ret) {
-				dev_err(sgm->dev, "set input current error!\n");
-				/*
-				 * Reading IRQ clears interrupt, so return handled
-				 * even if error.
-				 */
-			}
-		}
+	/*
+	 * The chip sets the input limit itself once it has identified the port,
+	 * which is after VBUS appears: a phone already driving D+ can pass for
+	 * a wall charger and get 2.4 A. Put ours back on every interrupt.
+	 */
+	if (state.vbus_gd) {
+		ret = sgm4154x_set_input_curr_lim(sgm, sgm->init_data.ilim);
+		if (ret)
+			dev_err(sgm->dev, "set input current error!\n");
+		/* Reading the status cleared the interrupt: handled anyway. */
 	}
 
 	power_supply_changed(sgm->charger);
@@ -833,10 +830,14 @@ static int sgm4154x_hw_init(struct power_supply *psy)
 	if (ret)
 		return ret;
 
+	/*
+	 * There is no software temperature handling here, so keep the chip's
+	 * own: it reduces charging when the battery is cool or warm.
+	 */
 	ret = regmap_update_bits(sgm->regmap,
 				 SGM4154X_CHRG_CTRL_D,
 				 SGM4154X_JEITA_EN,
-				 0);
+				 SGM4154X_JEITA_EN);
 	if (ret)
 		return ret;
 
@@ -859,8 +860,14 @@ static int sgm4154x_hw_init(struct power_supply *psy)
 	 * default value of 100000.
 	 */
 	ret = sgm4154x_set_recharge_volt_ua(sgm, 200000);
+	if (ret)
+		return ret;
 
-	return ret;
+	/*
+	 * The bootloader may leave charging switched off. The limits above are
+	 * in place, so switch it on.
+	 */
+	return sgm4154x_enable_charger(sgm);
 }
 
 static enum power_supply_property sgm4154x_power_supply_props[] = {

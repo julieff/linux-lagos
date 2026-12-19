@@ -39,6 +39,19 @@
 		reg = <0 0x40000000 0 0>;
 	};
 
+	/*
+	 * The charger's bus (SCL7/SDA7), driven by software: with i2c-mt65xx every
+	 * transfer on this SoC "succeeds" and reads back zeros.
+	 */
+	i2c-charger {
+		compatible = "i2c-gpio";
+		sda-gpios = <&pio 176 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		scl-gpios = <&pio 175 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		i2c-gpio,delay-us = <5>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+	};
+
 	reserved-memory {
 		ranges;
 		#address-cells = <2>;

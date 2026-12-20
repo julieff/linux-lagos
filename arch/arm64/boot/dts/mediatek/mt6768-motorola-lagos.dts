@@ -125,6 +125,12 @@
 		compatible = "mediatek,mt6768-sound";
 		mediatek,platform = <&afe>;
 		mediatek,audio-codec = <&mt6358codec>;
+		aux-devs = <&speaker_amp>;
+		audio-routing =
+			"AMP IN1", "Receiver",
+			"AMP IN2", "LINEOUT L HSSPK",
+			"Earpiece", "AMP OUT1",
+			"Speaker", "AMP OUT2";
 	};
 
 	chosen {
@@ -283,6 +289,14 @@
 	pinctrl-0 = <&i2c7_pins>;
 	pinctrl-names = "default";
 	status = "okay";
+
+	/* Channel 1 drives the earpiece, channel 2 the loudspeaker. */
+	speaker_amp: amplifier@34 {
+		compatible = "foursemi,fs1800";
+		reg = <0x34>;
+		reset-gpios = <&pio 160 GPIO_ACTIVE_LOW>;
+		firmware-name = "spk-fs1800.bin";
+	};
 
 	/* An SGM41512SD. */
 	charger: charger@1a {

@@ -2510,11 +2510,8 @@ static int _btif_rx_btm_init(struct _mtk_btif_ *p_btif)
 
 #if ENABLE_BTIF_RX_THREAD_RT_SCHED
 		{
-			int i_ret = -1;
 			sched_set_fifo(p_btif->p_task);
-			i_ret = 0;
-			else
-				BTIF_INFO_FUNC("set RT to workqueue succeed\n");
+			BTIF_INFO_FUNC("set RT to workqueue succeed\n");
 		}
 #endif
 

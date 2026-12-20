@@ -117,6 +117,43 @@
 		};
 	};
 
+	/*
+	 * The panel's bias chip, an OCP2131 at 0x3e on SCL0/SDA0, on a bus
+	 * driven by software like the charger's.
+	 */
+	i2c-bias {
+		compatible = "i2c-gpio";
+		sda-gpios = <&pio 82 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		scl-gpios = <&pio 83 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		i2c-gpio,delay-us = <5>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+	};
+
+	reg_lcd_bias_enp: regulator-lcd-bias-enp {
+		compatible = "regulator-fixed";
+		regulator-name = "lcd_bias_enp";
+		regulator-min-microvolt = <6000000>;
+		regulator-max-microvolt = <6000000>;
+		gpio = <&pio 169 GPIO_ACTIVE_HIGH>;
+		pinctrl-0 = <&panel_enp_pins>;
+		pinctrl-names = "default";
+		enable-active-high;
+		startup-delay-us = <2000>;
+	};
+
+	reg_lcd_bias_enn: regulator-lcd-bias-enn {
+		compatible = "regulator-fixed";
+		regulator-name = "lcd_bias_enn";
+		regulator-min-microvolt = <6000000>;
+		regulator-max-microvolt = <6000000>;
+		gpio = <&pio 165 GPIO_ACTIVE_HIGH>;
+		pinctrl-0 = <&panel_enn_pins>;
+		pinctrl-names = "default";
+		enable-active-high;
+		startup-delay-us = <5000>;
+	};
+
 	reserved-memory {
 		ranges;
 		#address-cells = <2>;
@@ -249,7 +286,70 @@
 	vs2-ldo4-supply = <&mt6358_vs2_reg>;
 };
 
+&dsi0 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+	status = "okay";
+
+	panel@0 {
+		compatible = "csot,nt36528a-lagos";
+		reg = <0>;
+		pinctrl-0 = <&panel_pins>;
+		pinctrl-names = "default";
+		reset-gpios = <&pio 45 GPIO_ACTIVE_LOW>;
+		vddpos-supply = <&reg_lcd_bias_enp>;
+		vddneg-supply = <&reg_lcd_bias_enn>;
+
+		port {
+			panel_in: endpoint {
+				remote-endpoint = <&dsi_out>;
+			};
+		};
+	};
+};
+
+&dsi_out {
+	remote-endpoint = <&panel_in>;
+};
+
+/*
+ * The power controller needs the GPU rails named, or it does not start at all,
+ * and the display's power domain with it.
+ */
+&mfg_async {
+	domain-supply = <&mt6358_vsram_gpu_reg>;
+};
+
+&mfg {
+	domain-supply = <&mt6358_vgpu_reg>;
+};
+
+&mipi_tx0 {
+	status = "okay";
+};
+
 &pio {
+	panel_pins: panel-pins {
+		pins-reset {
+			pinmux = <PINMUX_GPIO45__FUNC_GPIO45>;
+			bias-disable;
+		};
+	};
+
+	panel_enn_pins: panel-enn-pins {
+		pins-en {
+			pinmux = <PINMUX_GPIO165__FUNC_GPIO165>;
+			bias-disable;
+		};
+	};
+
+	panel_enp_pins: panel-enp-pins {
+		pins-en {
+			pinmux = <PINMUX_GPIO169__FUNC_GPIO169>;
+			bias-disable;
+		};
+	};
+
 	charger_pins: charger-pins {
 		pins-en {
 			pinmux = <PINMUX_GPIO166__FUNC_GPIO166>;

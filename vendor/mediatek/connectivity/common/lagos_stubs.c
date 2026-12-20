@@ -50,3 +50,22 @@ INT32 mtk_wcn_hif_sdio_f0_readb(MTK_WCN_HIF_SDIO_CLTCTX ctx, UINT32 offset, PUIN
 int mtk_wcn_stp_sdio_drv_init(void) { return 0; }
 int sdio_detect_init(void) { return 0; }
 VOID stp_sdio_txdbg_dump(VOID) { }
+int mtk_wcn_btif_close(unsigned long u_id) { return -ENODEV; }
+int mtk_wcn_btif_dpidle_ctrl(unsigned long u_id, enum _ENUM_BTIF_DPIDLE_ en_flag) { return -ENODEV; }
+int mtk_wcn_btif_loopback_ctrl(unsigned long u_id, enum _ENUM_BTIF_LPBK_MODE_ enable) { return -ENODEV; }
+bool mtk_wcn_btif_parser_wmt_evt(unsigned long u_id, const char *sub_str, unsigned int str_len) { return -ENODEV; }
+INT32 mtk_wcn_hif_sdio_update_cb_reg(INT32(*ts_update)(VOID)) { return -ENODEV; }
+int mtk_wcn_stp_sdio_drv_exit(VOID) { return -ENODEV; }
+INT32 stp_sdio_rw_retry(ENUM_STP_SDIO_HIF_TYPE_T type, UINT32 retry_limit, MTK_WCN_HIF_SDIO_CLTCTX clt_ctx, UINT32 offset, PUINT32 pData, UINT32 len) { return -ENODEV; }
+INT32 stp_sdio_wake_up_ctrl(MTK_WCN_HIF_SDIO_CLTCTX ctx) { return -ENODEV; }
+WMT_IC_OPS wmt_ic_ops_mt6620;
+WMT_IC_OPS wmt_ic_ops_mt6630;
+void connectivity_export_dump_thread_state(const char *name) { }
+int mtk_btif_exp_tx_has_pending_data(unsigned long u_id) { return -ENODEV; }
+int mtk_wcn_btif_open(char *p_owner, unsigned long *p_id) { return -ENODEV; }
+int mtk_wcn_btif_wakeup_consys(unsigned long u_id) { return -ENODEV; }
+int mtk_wcn_hif_sdio_driver_exit(VOID) { return -ENODEV; }
+int mtk_wcn_hif_sdio_drv_init(void) { return -ENODEV; }
+INT32 mtk_wcn_hif_sdio_wmt_control(WMT_SDIO_FUNC_TYPE func_type, MTK_WCN_BOOL is_on) { return -ENODEV; }
+int sdio_detect_do_autok(int chipId) { return -ENODEV; }
+INT32 stp_sdio_retry_flag_get(VOID) { return -ENODEV; }

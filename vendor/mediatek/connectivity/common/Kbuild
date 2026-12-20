@@ -284,6 +284,8 @@ ifeq ($(CONFIG_MTK_BTIF),$(filter $(CONFIG_MTK_BTIF),y m))
 $(MODULE_NAME)-objs += common_main/linux/stp_btif.o
 endif
 
+$(MODULE_NAME)-objs += lagos_stubs.o
+$(MODULE_NAME)-objs += lagos_wmt_adapter.o
 $(MODULE_NAME)-objs += debug_utility/ring.o
 $(MODULE_NAME)-objs += debug_utility/ring_emi.o
 $(MODULE_NAME)-objs += debug_utility/connsys_debug_utility.o

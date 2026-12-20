@@ -143,19 +143,16 @@ static int csot_prepare(struct drm_panel *panel)
 	u8 id[3] = {};
 	int ret, i;
 
-	msleep(10);
 	csot_set_reset(csot, 1, 5);
 
 	ret = regulator_enable(csot->vddpos);
 	if (ret)
 		return ret;
-	msleep(7);
 	ret = regulator_enable(csot->vddneg);
 	if (ret) {
 		regulator_disable(csot->vddpos);
 		return ret;
 	}
-	msleep(10);
 
 	/* Release, then two more pulses, as the vendor does before init. */
 	for (i = 0; i < 2; i++) {
@@ -167,20 +164,18 @@ static int csot_prepare(struct drm_panel *panel)
 	/* The panel sends one byte unless told how many are wanted. */
 	mipi_dsi_set_maximum_return_packet_size(csot->dsi, sizeof(id));
 	ret = mipi_dsi_dcs_read(csot->dsi, 0x04, id, sizeof(id));
-	if (ret < 0) {
-		dev_warn(dev, "cannot read the panel ID: %d\n", ret);
-	} else {
+	/*
+	 * Phones of this model are also built with other panels, which must
+	 * not get this one's commands. 01 68 is this one; a panel that does
+	 * not answer is not known to be it.
+	 */
+	if (ret >= 0)
 		dev_info(dev, "panel ID %3ph\n", id);
-		/*
-		 * Phones of this model are also built with other panels, which
-		 * must not get this one's commands. 01 68 is this one.
-		 */
-		if (id[0] != 0x01 || id[1] != 0x68) {
-			dev_err(dev, "not the CSOT NT36528A, leaving it alone\n");
-			regulator_disable(csot->vddneg);
-			regulator_disable(csot->vddpos);
-			return -ENODEV;
-		}
+	if (ret < 0 || id[0] != 0x01 || id[1] != 0x68) {
+		dev_err(dev, "not the CSOT NT36528A (%d), leaving it alone\n", ret);
+		regulator_disable(csot->vddneg);
+		regulator_disable(csot->vddpos);
+		return ret < 0 ? ret : -ENODEV;
 	}
 
 	csot_init_sequence(&ctx);
@@ -288,11 +283,10 @@ static int csot_probe(struct mipi_dsi_device *dsi)
 	csot->dsi = dsi;
 	mipi_dsi_set_drvdata(dsi, csot);
 
-	/* Left as the bootloader has it until prepare runs. */
-	csot->reset = devm_gpiod_get(dev, "reset", GPIOD_ASIS);
+	/* Not in reset: the panel keeps showing what the bootloader drew. */
+	csot->reset = devm_gpiod_get(dev, "reset", GPIOD_OUT_LOW);
 	if (IS_ERR(csot->reset))
 		return dev_err_probe(dev, PTR_ERR(csot->reset), "no reset GPIO\n");
-	gpiod_direction_output(csot->reset, 0);
 
 	csot->vddpos = devm_regulator_get(dev, "vddpos");
 	if (IS_ERR(csot->vddpos))

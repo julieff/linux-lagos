@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
  * Motorola Moto G06 (lagos), derived from mt6768-xiaomi-merlin.dts by Roman Vivchar.
- * The screen is the framebuffer the bootloader leaves running.
+ * Screen: the CSOT NT36528A panel through the display pipeline.
  */
 
 /dts-v1/;
@@ -139,7 +139,9 @@
 		pinctrl-0 = <&panel_enp_pins>;
 		pinctrl-names = "default";
 		enable-active-high;
-		startup-delay-us = <2000>;
+		/* The bootloader leaves the panel on: take it over, do not cut it. */
+		regulator-boot-on;
+		startup-delay-us = <7000>;
 	};
 
 	reg_lcd_bias_enn: regulator-lcd-bias-enn {
@@ -151,7 +153,8 @@
 		pinctrl-0 = <&panel_enn_pins>;
 		pinctrl-names = "default";
 		enable-active-high;
-		startup-delay-us = <5000>;
+		regulator-boot-on;
+		startup-delay-us = <10000>;
 	};
 
 	reserved-memory {

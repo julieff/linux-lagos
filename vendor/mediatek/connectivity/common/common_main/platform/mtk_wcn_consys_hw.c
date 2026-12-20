@@ -494,7 +494,11 @@ static INT32 mtk_wmt_probe(struct platform_device *pdev)
 		}
 	}
 
-	wifi_ant_swap_gpio_pin_num = of_get_named_gpio(pdev->dev.of_node, "wifi_ant_swap_gpio", 0);
+	/*
+	 * Only used when WMT_SOC.cfg asks for antenna swapping by hardware id
+	 * (wifi_ant_swap_mode=2), which the stock board does not.
+	 */
+	wifi_ant_swap_gpio_pin_num = -1;
 	WMT_PLAT_PR_INFO("ant swap pin number:%d\n", wifi_ant_swap_gpio_pin_num);
 
 	if (wmt_consys_ic_ops->consys_ic_store_reset_control)

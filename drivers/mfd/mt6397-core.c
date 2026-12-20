@@ -253,6 +253,9 @@ static const struct mfd_cell mt6358_devs[] = {
 		.num_resources = ARRAY_SIZE(mt6358_accdet_resources),
 		.resources = mt6358_accdet_resources,
 		.of_compatible = "mediatek,mt6358-accdet"
+	}, {
+		.name = "mt6358-consys",
+		.of_compatible = "mediatek,mt6358-consys"
 	},
 };
 

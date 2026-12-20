@@ -192,6 +192,15 @@
 			no-map;
 		};
 
+		/* Shared with the connectivity processor; stock lets the kernel place it. */
+		consys_mem: consys-reserve-memory {
+			compatible = "mediatek,consys-reserve-memory";
+			no-map;
+			size = <0 0x400000>;
+			alignment = <0 0x1000000>;
+			alloc-ranges = <0 0x40000000 0 0x80000000>;
+		};
+
 		/* Where stock keeps its pstore: LK copies it to expdb after a crash. */
 		ramoops@4d010000 {
 			compatible = "ramoops";
@@ -371,6 +380,17 @@
 	pinctrl-0 = <&mmc1_pins>;
 	pinctrl-1 = <&mmc1_pins>;
 	pinctrl-names = "default", "state_uhs";
+	status = "okay";
+};
+
+&consys {
+	pmic = <&pmic>;
+	memory-region = <&consys_mem>;
+	vcn18-supply = <&mt6358_vcn18_reg>;
+	vcn28-supply = <&mt6358_vcn28_reg>;
+	/* The PMIC has one 3.3 V rail; stock switches it for Bluetooth and Wi-Fi separately. */
+	vcn33_bt-supply = <&mt6358_vcn33_reg>;
+	vcn33_wifi-supply = <&mt6358_vcn33_reg>;
 	status = "okay";
 };
 
@@ -980,6 +1000,11 @@
 
 	accdet: accdet {
 		compatible = "mediatek,mt6358-accdet";
+	};
+
+	/* Gives the connectivity driver the PMIC's registers. */
+	pmic_consys: consys {
+		compatible = "mediatek,mt6358-consys";
 	};
 };
 

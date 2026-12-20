@@ -2333,6 +2333,18 @@ static void mt6358_codec_init_reg(struct mt6358_priv *priv)
 	capture_gpio_reset(priv);
 }
 
+/*
+ * The gain that powering up an output applies, until its volume is set. Zero,
+ * as allocated, would be the loudest step.
+ */
+static void mt6358_init_output_gain(struct mt6358_priv *priv)
+{
+	int i;
+
+	for (i = AUDIO_ANALOG_VOLUME_HSOUTL; i <= AUDIO_ANALOG_VOLUME_LINEOUTR; i++)
+		priv->ana_gain[i] = DL_GAIN_N_10DB;
+}
+
 static int mt6358_codec_probe(struct snd_soc_component *cmpnt)
 {
 	struct mt6358_priv *priv = snd_soc_component_get_drvdata(cmpnt);
@@ -2341,6 +2353,7 @@ static int mt6358_codec_probe(struct snd_soc_component *cmpnt)
 	snd_soc_component_init_regmap(cmpnt, priv->regmap);
 
 	mt6358_codec_init_reg(priv);
+	mt6358_init_output_gain(priv);
 
 	priv->avdd_reg = devm_regulator_get(priv->dev, "Avdd");
 	if (IS_ERR(priv->avdd_reg)) {

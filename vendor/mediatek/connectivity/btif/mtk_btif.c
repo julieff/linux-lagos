@@ -997,6 +997,33 @@ int _btif_irq_ctrl_sync(struct _MTK_BTIF_IRQ_STR_ *p_irq, bool en)
 }
 
 
+/*
+ * lagos: interrupt storm guard. A level interrupt whose cause is never
+ * cleared (seen with the RX DMA channel when the connectivity chip is silent)
+ * otherwise re-fires forever and soft-locks the CPU. More than
+ * BTIF_STORM_LIMIT interrupts within one second leave the line disabled.
+ */
+#define BTIF_STORM_LIMIT 20000
+struct btif_storm { unsigned long start; unsigned int count; bool tripped; };
+static struct btif_storm storm_main, storm_tx, storm_rx;
+
+static bool btif_storm_check(struct btif_storm *st, const char *name, int irq)
+{
+	if (st->tripped)
+		return true;
+	if (time_after(jiffies, st->start + HZ)) {
+		st->start = jiffies;
+		st->count = 0;
+	}
+	if (++st->count > BTIF_STORM_LIMIT) {
+		st->tripped = true;
+		pr_err("MTK-BTIF: %s irq %d storm (>%d/s), leaving it disabled\n",
+		       name, irq, BTIF_STORM_LIMIT);
+		return true;
+	}
+	return false;
+}
+
 irqreturn_t btif_irq_handler(int irq, void *data)
 {
 /*search BTIF? just use index 0*/
@@ -1018,7 +1045,8 @@ irqreturn_t btif_irq_handler(int irq, void *data)
 	hal_btif_clk_ctrl(p_btif->p_btif_info, CLK_OUT_DISABLE);
 #endif
 
-	_btif_irq_ctrl(p_btif->p_btif_info->p_irq, true);
+	if (!btif_storm_check(&storm_main, "btif", irq))
+		_btif_irq_ctrl(p_btif->p_btif_info->p_irq, true);
 	_btif_rx_btm_sched(p_btif);
 
 	BTIF_DBG_FUNC("--\n");
@@ -1045,7 +1073,8 @@ irqreturn_t btif_tx_dma_irq_handler(int irq, void *data)
 #if MTK_BTIF_ENABLE_CLK_REF_COUNTER
 	hal_btif_dma_clk_ctrl(p_dma_info, CLK_OUT_DISABLE);
 #endif
-	_btif_irq_ctrl(p_dma_info->p_irq, true);
+	if (!btif_storm_check(&storm_tx, "tx dma", irq))
+		_btif_irq_ctrl(p_dma_info->p_irq, true);
 	BTIF_DBG_FUNC("--\n");
 	return IRQ_HANDLED;
 }
@@ -1074,7 +1103,8 @@ irqreturn_t btif_rx_dma_irq_handler(int irq, void *data)
 	hal_btif_clk_ctrl(p_btif->p_btif_info, CLK_OUT_DISABLE);
 #endif
 
-	_btif_irq_ctrl(p_rx_dma_info->p_irq, true);
+	if (!btif_storm_check(&storm_rx, "rx dma", irq))
+		_btif_irq_ctrl(p_rx_dma_info->p_irq, true);
 #ifdef BTIF_FLAG_SET_ENABLE_ALL_FUNC
 #if BTIF_DBG_SUPPORT
 	if (g_enable_btif_rxd_test)

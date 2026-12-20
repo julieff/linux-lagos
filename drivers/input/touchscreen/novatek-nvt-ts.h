@@ -41,6 +41,8 @@
 struct nvt_ts_data;
 
 struct nvt_ts_memory_map {
+	u32 eng_reset;		/* 0: NVT_TS_SPI_ENG_RST_ADDR */
+	u32 chip_ver_trim;	/* 0: not read */
 	u32 event_buffer;
 	u32 software_reset_n8;
 	u32 spi_rd_fast;
@@ -71,6 +73,7 @@ struct nvt_ts_data {
 	struct regulator_bulk_data regulators[2];
 	struct touchscreen_properties prop;
 	int max_touches;
+	bool coords_16bit;
 	int irq;
 	nvt_ts_upload_firmware_impl upload_firmware;
 	const struct nvt_ts_memory_map *memory_map;
@@ -85,6 +88,8 @@ struct nvt_ts_chip_data {
 	const struct nvt_ts_memory_map *memory_map;
 	u8 wake_type;
 	u8 chip_id;
+	/* Touch X and Y as big-endian 16-bit values, not packed 12-bit */
+	bool coords_16bit;
 };
 
 int nvt_ts_probe(struct device *dev, int irq, struct regmap *regmap,

@@ -55,7 +55,8 @@ static int nvt_ts_spi_bootloader_reset(const struct nvt_ts_data *data)
 	gpiod_set_value_cansleep(data->reset_gpio, 1);
 	fsleep(1000);
 
-	ret = regmap_write(regmap, NVT_TS_SPI_ENG_RST_ADDR, 0x5a);
+	ret = regmap_write(regmap, mem_map->eng_reset ?: NVT_TS_SPI_ENG_RST_ADDR,
+			   0x5a);
 	if (ret)
 		return ret;
 
@@ -69,6 +70,9 @@ static int nvt_ts_spi_bootloader_reset(const struct nvt_ts_data *data)
 		return ret;
 
 	msleep(20);
+
+	if (!mem_map->spi_rd_fast)
+		return 0;
 
 	return regmap_write(regmap, mem_map->spi_rd_fast, 0x00);
 }
@@ -227,6 +231,14 @@ static int nvt_ts_spi_upload_firmware(const struct nvt_ts_data *data,
 	if (ret) {
 		dev_err(dev, "failed to reset bootloader: %d\n", ret);
 		return ret;
+	}
+
+	if (mem_map->chip_ver_trim) {
+		u8 id[6];
+
+		ret = regmap_raw_read(data->regmap, mem_map->chip_ver_trim,
+				      id, sizeof(id));
+		dev_dbg(dev, "chip ID %6ph (%d)\n", id, ret);
 	}
 
 	ret = nvt_ts_spi_upload_bootloader(dev, data->regmap, fw, hdr);
@@ -427,13 +439,48 @@ static const struct nvt_ts_chip_data nvt_nt36672a_ts_data = {
 	.chip_id = 0x00,
 };
 
+/*
+ * As the NT36672A, but the event buffer is elsewhere. Its width and height
+ * are in quarter pixels.
+ */
+static const struct nvt_ts_memory_map nvt_nt36528a_memory_map = {
+	/* The vendor driver's engine reset; it leaves SPI fast read alone. */
+	.eng_reset = 0x7fff80,
+	.chip_ver_trim = 0x3f004,
+	.event_buffer = 0x22d00,
+	.software_reset_n8 = 0x3f0fe,
+	.bootloader_crc_enable = 0x3f30e,
+	.boot_ready = 0x3f10d,
+	.length = {
+		.ilm = 0x3f118,
+		.dlm = 0x3f130,
+	},
+	.destination = {
+		.ilm = 0x3f128,
+		.dlm = 0x3f12c,
+	},
+	.golden_checksum = {
+		.ilm = 0x3f100,
+		.dlm = 0x3f104,
+	}
+};
+
+static const struct nvt_ts_chip_data nvt_nt36528a_ts_data = {
+	.memory_map = &nvt_nt36528a_memory_map,
+	.wake_type = 0x01,
+	.chip_id = 0x00,
+	.coords_16bit = true,
+};
+
 static const struct of_device_id nvt_ts_spi_of_match[] = {
+	{ .compatible = "novatek,nt36528a-ts", .data = &nvt_nt36528a_ts_data },
 	{ .compatible = "novatek,nt36672a-ts", .data = &nvt_nt36672a_ts_data },
 	{ /* sentinel */ }
 };
 MODULE_DEVICE_TABLE(of, nvt_ts_spi_of_match);
 
 static const struct spi_device_id nvt_ts_spi_id[] = {
+	{ "nt36528a-ts", (kernel_ulong_t)&nvt_nt36528a_ts_data },
 	{ "nt36672a-ts", (kernel_ulong_t)&nvt_nt36672a_ts_data },
 	{ /* sentinel */ }
 };

@@ -7,6 +7,8 @@
 
 #include <linux/module.h>
 #include <linux/of.h>
+#include <linux/of_platform.h>
+#include <linux/platform_device.h>
 #include <linux/pinctrl/consumer.h>
 #include <sound/jack.h>
 #include <sound/pcm_params.h>
@@ -16,9 +18,22 @@
 #include "mt6768-afe-common.h"
 #include "../common/mtk-afe-platform-driver.h"
 #include "../../codecs/mt6358.h"
+#include "../../codecs/mt6358-accdet.h"
 
 struct mt6768_mt6358_priv {
 	struct snd_soc_jack headset_jack;
+	struct device *accdet;
+};
+
+static struct snd_soc_jack_pin mt6768_mt6358_jack_pins[] = {
+	{
+		.pin = "Headphone",
+		.mask = SND_JACK_HEADPHONE,
+	},
+	{
+		.pin = "Headset Mic",
+		.mask = SND_JACK_MICROPHONE,
+	},
 };
 
 static int mt6768_mt6358_codec_init(struct snd_soc_pcm_runtime *rtd)
@@ -30,11 +45,25 @@ static int mt6768_mt6358_codec_init(struct snd_soc_pcm_runtime *rtd)
 	struct mtk_base_afe *afe = snd_soc_component_get_drvdata(cmpnt_afe);
 	struct mt6768_afe_private *afe_priv = afe->platform_priv;
 
+	struct mt6768_mt6358_priv *priv = snd_soc_card_get_drvdata(rtd->card);
+	int ret;
+
 	/* set mtkaif protocol */
 	mt6358_set_mtkaif_protocol(cmpnt_codec, MT6358_MTKAIF_PROTOCOL_1);
 	afe_priv->mtkaif_protocol = MT6768_MTKAIF_PROTOCOL_1;
 
-	return 0;
+	if (!priv->accdet)
+		return 0;
+
+	ret = snd_soc_card_jack_new_pins(rtd->card, "Headset",
+					 SND_JACK_HEADSET, &priv->headset_jack,
+					 mt6768_mt6358_jack_pins,
+					 ARRAY_SIZE(mt6768_mt6358_jack_pins));
+	if (ret)
+		return ret;
+
+	return mt6358_accdet_enable_jack_detect(priv->accdet,
+						&priv->headset_jack);
 }
 
 static int mt6768_mt6358_i2s_hw_params(struct snd_pcm_substream *substream,
@@ -326,7 +355,7 @@ static struct snd_soc_card mt6768_mt6358_card = {
 static int mt6768_mt6358_dev_probe(struct platform_device *pdev)
 {
 	struct snd_soc_card *card = &mt6768_mt6358_card;
-	struct device_node *platform_node, *codec_node, *speaker_node;
+	struct device_node *platform_node, *codec_node, *speaker_node, *accdet_node;
 	struct mt6768_mt6358_priv *priv;
 	struct snd_soc_dai_link *dai_link;
 	int ret, i;
@@ -399,6 +428,22 @@ static int mt6768_mt6358_dev_probe(struct platform_device *pdev)
 	}
 
 	snd_soc_card_set_drvdata(card, priv);
+
+	/* The plug detection is optional; without it the jack is not reported. */
+	accdet_node = of_parse_phandle(pdev->dev.of_node, "mediatek,accdet", 0);
+	if (accdet_node) {
+		struct platform_device *accdet_pdev;
+
+		accdet_pdev = of_find_device_by_node(accdet_node);
+		of_node_put(accdet_node);
+		if (!accdet_pdev || !platform_get_drvdata(accdet_pdev)) {
+			if (accdet_pdev)
+				put_device(&accdet_pdev->dev);
+			ret = -EPROBE_DEFER;
+			goto out_codec;
+		}
+		priv->accdet = &accdet_pdev->dev;
+	}
 
 	/* Analog amplifiers behind the codec's outputs, if the board has any. */
 	ret = snd_soc_of_parse_aux_devs(card, "aux-devs");

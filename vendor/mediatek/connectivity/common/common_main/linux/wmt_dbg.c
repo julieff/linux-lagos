@@ -1593,8 +1593,6 @@ INT32 wmt_dev_dbg_setup(VOID)
 	};
 #else
 	static const struct proc_ops wmt_dbg_fops = {
-		.proc_read = wmt_dbg_read,
-		.proc_write = wmt_dbg_write,
 	};
 #endif
 	INT32 i_ret = 0;

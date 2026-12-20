@@ -152,8 +152,6 @@ INT32 wmt_dev_proc_for_dump_info_setup(VOID)
 	};
 #else
 	static const struct proc_ops wmt_dump_info_fops = {
-		.proc_read = wmt_dev_proc_for_dump_info_read,
-		.proc_write = wmt_dev_proc_for_dump_info_write,
 	};
 #endif
 
@@ -254,8 +252,6 @@ INT32 wmt_dev_proc_for_aee_setup(VOID)
 	};
 #else
 	static const struct proc_ops wmt_aee_fops = {
-		.proc_read = wmt_dev_proc_for_aee_read,
-		.proc_write = wmt_dev_proc_for_aee_write,
 	};
 #endif
 

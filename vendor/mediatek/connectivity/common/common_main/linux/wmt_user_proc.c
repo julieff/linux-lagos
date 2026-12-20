@@ -155,7 +155,6 @@ INT32 wmt_dev_user_proc_setup(VOID)
 	};
 #else
 	static const struct proc_ops wmt_user_proc_fops = {
-		.proc_write = wmt_user_proc_write,
 	};
 #endif
 	INT32 i_ret = 0;

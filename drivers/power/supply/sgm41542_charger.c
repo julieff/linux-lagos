@@ -121,6 +121,7 @@
 #define SGM4154X_CHRG_CTRL_B		0x0b
 #define SGM4154X_PN_ID			(BIT(6) | BIT(5) | BIT(3))
 #define SGM4154X_PN_MASK		GENMASK(6, 3)
+#define SGM41512_PN_ID			(BIT(6) | BIT(5) | BIT(4))
 
 #define SGM4154X_CHRG_CTRL_C		0x0c
 
@@ -132,6 +133,11 @@
 
 #define SGM4154X_CHRG_CTRL_F		0x0f
 #define SGM4154X_VINDPM_OS_MASK	 GENMASK(1, 0)
+/* SGM41512: trims the charge voltage by +8, -8 or -16 mV. */
+#define SGM41512_VREG_FT_MASK		GENMASK(7, 6)
+
+#define SGM41512_TEMP_PERIOD_SECS	10
+#define SGM41512_TEMP_HYSTERESIS	20	/* tenths of a degree */
 
 #define SGM4154X_DEFAULT_INPUT_CUR	(500 * 1000)
 
@@ -159,6 +165,13 @@ struct sgm4154x_state {
 
 struct sgm4154x_device {
 	struct device *dev;
+	bool sgm41512;
+	/* Charging by temperature; limits in tenths of a degree. */
+	bool temp_guard;
+	bool temp_blocked;
+	int temp_min;
+	int temp_max;
+	struct delayed_work temp_work;
 	struct power_supply *charger;
 	struct regmap *regmap;
 	struct sgm4154x_init_data init_data;
@@ -184,6 +197,49 @@ enum sgm4154x_wdt_values {
 	SGM4154X_WDT_TIMER_160S = 3,
 };
 
+/*
+ * The SGM41512 does not count its currents in even steps. Charge current:
+ * 5 mA steps up to 40 mA, then 10, 20, 30, 60 and 120 mA steps.
+ */
+static int sgm41512_ichg_ua(int code)
+{
+	if (code <= 8)
+		return code * 5000;
+	if (code <= 15)
+		return 40000 + (code - 8) * 10000;
+	if (code <= 23)
+		return 110000 + (code - 15) * 20000;
+	if (code <= 32)
+		return 270000 + (code - 23) * 30000;
+	if (code <= 48)
+		return 540000 + (code - 32) * 60000;
+	return 1500000 + (code - 48) * 120000;
+}
+
+/* The largest code that does not exceed the request. */
+static int sgm41512_ichg_code(int cur_ua)
+{
+	int code = 60;
+
+	while (code > 0 && sgm41512_ichg_ua(code) > cur_ua)
+		code--;
+	return code;
+}
+
+/* Precharge and termination current share one table. */
+static int sgm41512_term_code(int cur_ua)
+{
+	static const int ua[] = {
+		5000, 10000, 15000, 20000, 30000, 40000, 50000, 60000,
+		80000, 100000, 120000, 140000, 160000, 180000, 200000, 240000,
+	};
+	int code = ARRAY_SIZE(ua) - 1;
+
+	while (code > 0 && ua[code] > cur_ua)
+		code--;
+	return code;
+}
+
 static int sgm4154x_set_term_curr(struct sgm4154x_device *sgm, int cur_ua)
 {
 	int reg_val;
@@ -191,6 +247,8 @@ static int sgm4154x_set_term_curr(struct sgm4154x_device *sgm, int cur_ua)
 
 	cur_ua = clamp(cur_ua, SGM4154X_TERMCHRG_I_MIN_UA, SGM4154X_TERMCHRG_I_MAX_UA);
 	reg_val = (cur_ua - SGM4154X_TERMCHRG_I_MIN_UA) / SGM4154X_TERMCHRG_CURRENT_STEP_UA;
+	if (sgm->sgm41512)
+		reg_val = sgm41512_term_code(cur_ua);
 
 	ret = regmap_update_bits(sgm->regmap,
 				 SGM4154X_CHRG_CTRL_3,
@@ -209,6 +267,8 @@ static int sgm4154x_set_prechrg_curr(struct sgm4154x_device *sgm, int cur_ua)
 
 	cur_ua = clamp(cur_ua, SGM4154X_PRECHRG_I_MIN_UA, SGM4154X_PRECHRG_I_MAX_UA);
 	reg_val = (cur_ua - SGM4154X_PRECHRG_I_MIN_UA) / SGM4154X_PRECHRG_CURRENT_STEP_UA;
+	if (sgm->sgm41512)
+		reg_val = sgm41512_term_code(cur_ua);
 
 	reg_val = FIELD_PREP(SGM4154X_PRECHRG_CUR_MASK, reg_val);
 	ret = regmap_update_bits(sgm->regmap,
@@ -228,6 +288,8 @@ static int sgm4154x_set_ichrg_curr(struct sgm4154x_device *sgm, int cur_ua)
 
 	cur_ua = clamp(cur_ua, SGM4154X_ICHRG_I_MIN_UA, sgm->init_data.max_ichg);
 	reg_val = cur_ua / SGM4154X_ICHRG_I_STEP_UA;
+	if (sgm->sgm41512)
+		reg_val = sgm41512_ichg_code(cur_ua);
 
 	ret = regmap_update_bits(sgm->regmap,
 				 SGM4154X_CHRG_CTRL_2,
@@ -251,6 +313,8 @@ static int sgm4154x_get_ichrg_curr(struct sgm4154x_device *sgm)
 	}
 
 	val = FIELD_GET(SGM4154X_ICHRG_CUR_MASK, reg);
+	if (sgm->sgm41512)
+		return sgm41512_ichg_ua(val);
 
 	return val * SGM4154X_ICHRG_I_STEP_UA;
 }
@@ -280,6 +344,10 @@ static int sgm4154x_set_chrg_volt(struct sgm4154x_device *sgm, int chrg_volt)
 	if (ret)
 		dev_err(sgm->dev, "set charge voltage error!\n");
 
+	if (!ret && sgm->sgm41512)
+		ret = regmap_update_bits(sgm->regmap, SGM4154X_CHRG_CTRL_F,
+					 SGM41512_VREG_FT_MASK, 0);
+
 	return ret;
 }
 
@@ -300,7 +368,7 @@ static int sgm4154x_get_chrg_volt(struct sgm4154x_device *sgm)
 	 * 0x01111 is a special value meaning 4352000uV, all other
 	 * values are as expected based on the offset and step values.
 	 */
-	if (val == 0x0f)
+	if (val == 0x0f && !sgm->sgm41512)
 		return 4352000;
 
 	return val * SGM4154X_VREG_V_STEP_UV + SGM4154X_VREG_V_MIN_UV;
@@ -481,6 +549,10 @@ static int sgm4154x_set_watchdog_timer(struct sgm4154x_device *sgm, u8 time)
 static int sgm4154x_enable_charger(struct sgm4154x_device *sgm)
 {
 	int ret;
+
+	/* Too hot or too cold: the temperature work switches it on later. */
+	if (sgm->temp_blocked)
+		return 0;
 
 	ret = regmap_update_bits(sgm->regmap,
 				 SGM4154X_CHRG_CTRL_1,
@@ -781,6 +853,12 @@ static int sgm4154x_hw_init(struct power_supply *psy)
 			(bat_info->precharge_current_ua <= SGM4154X_PRECHRG_I_MAX_UA))
 			sgm->init_data.iprechg = bat_info->precharge_current_ua;
 
+		if (sgm->temp_guard && bat_info->temp_min != INT_MIN &&
+		    bat_info->temp_max != INT_MAX) {
+			sgm->temp_min = bat_info->temp_min * 10;
+			sgm->temp_max = bat_info->temp_max * 10;
+		}
+
 		power_supply_put_battery_info(psy, bat_info);
 	}
 
@@ -831,8 +909,8 @@ static int sgm4154x_hw_init(struct power_supply *psy)
 		return ret;
 
 	/*
-	 * There is no software temperature handling here, so keep the chip's
-	 * own: it reduces charging when the battery is cool or warm.
+	 * Keep the chip's own temperature protection on. It only helps if a
+	 * thermistor is wired to the chip, which is not known on every board.
 	 */
 	ret = regmap_update_bits(sgm->regmap,
 				 SGM4154X_CHRG_CTRL_D,
@@ -862,6 +940,10 @@ static int sgm4154x_hw_init(struct power_supply *psy)
 	ret = sgm4154x_set_recharge_volt_ua(sgm, 200000);
 	if (ret)
 		return ret;
+
+	/* Not before the battery temperature has been read. */
+	if (sgm->temp_guard)
+		return sgm4154x_disable_charger(sgm);
 
 	/*
 	 * The bootloader may leave charging switched off. The limits above are
@@ -951,6 +1033,62 @@ static int sgm4154x_vbus_regulator_register(struct sgm4154x_device *sgm)
 	return PTR_ERR_OR_ZERO(sgm->otg_rdev);
 }
 
+static int sgm41512_battery_temp(struct sgm4154x_device *sgm, int *temp)
+{
+	union power_supply_propval val;
+	struct power_supply *gauge;
+	int ret;
+
+	gauge = power_supply_get_by_reference(dev_fwnode(sgm->dev),
+					      "sgmicro,gauge");
+	if (IS_ERR_OR_NULL(gauge))
+		return -ENODEV;
+
+	ret = power_supply_get_property(gauge, POWER_SUPPLY_PROP_TEMP, &val);
+	power_supply_put(gauge);
+	if (!ret)
+		*temp = val.intval;
+
+	return ret;
+}
+
+/*
+ * Charge only while the battery temperature is inside its operating range,
+ * and not at all while it cannot be read.
+ */
+static void sgm41512_temp_work(struct work_struct *work)
+{
+	struct sgm4154x_device *sgm =
+		container_of(work, struct sgm4154x_device, temp_work.work);
+	int temp, ret, margin;
+	bool blocked = true;
+
+	ret = sgm41512_battery_temp(sgm, &temp);
+
+	scoped_guard(mutex, &sgm->lock) {
+		if (!ret) {
+			/* Come back inside the range before starting again. */
+			margin = sgm->temp_blocked ? SGM41512_TEMP_HYSTERESIS : 0;
+			blocked = temp < sgm->temp_min + margin ||
+				  temp > sgm->temp_max - margin;
+		}
+		if (blocked != sgm->temp_blocked)
+			dev_info(sgm->dev, "charging %s\n",
+				 blocked ? "stopped: battery temperature out of range or unknown"
+					 : "allowed");
+		if (blocked) {
+			sgm->temp_blocked = true;
+			sgm4154x_disable_charger(sgm);
+		} else if (sgm->temp_blocked) {
+			sgm->temp_blocked = false;
+			sgm4154x_enable_charger(sgm);
+		}
+	}
+
+	queue_delayed_work(sgm->sgm_monitor_wq, &sgm->temp_work,
+			   secs_to_jiffies(SGM41512_TEMP_PERIOD_SECS));
+}
+
 static int sgm4154x_hw_chipid_detect(struct sgm4154x_device *sgm)
 {
 	int ret;
@@ -959,6 +1097,10 @@ static int sgm4154x_hw_chipid_detect(struct sgm4154x_device *sgm)
 	ret = regmap_read(sgm->regmap, SGM4154X_CHRG_CTRL_B, &val);
 	if (ret)
 		return ret;
+
+	/* The SGM41512's tables would be wrong for any other chip, and back. */
+	if (sgm->sgm41512)
+		return (val & SGM4154X_PN_MASK) == SGM41512_PN_ID ? 0 : -ENODEV;
 
 	if ((val & SGM4154X_PN_MASK) != SGM4154X_PN_ID)
 		dev_warn(sgm->dev, "sgm4154x device ID mismatch\n");
@@ -1000,6 +1142,9 @@ static int sgm4154x_probe(struct i2c_client *client)
 		return -ENOMEM;
 
 	sgm->dev = dev;
+	sgm->sgm41512 = device_is_compatible(dev, "sgmicro,sgm41512");
+	sgm->temp_guard = device_property_present(dev, "sgmicro,gauge");
+	sgm->temp_blocked = sgm->temp_guard;
 
 	sgm->regmap = devm_regmap_init_i2c(client, &sgm4154x_regmap_config);
 	if (IS_ERR(sgm->regmap))
@@ -1025,6 +1170,11 @@ static int sgm4154x_probe(struct i2c_client *client)
 
 	ret = devm_delayed_work_autocancel(dev, &sgm->sgm_delay_work,
 					   sgm_charger_work);
+	if (ret)
+		return dev_err_probe(dev, ret, "Unable to register delayed work\n");
+
+	ret = devm_delayed_work_autocancel(dev, &sgm->temp_work,
+					   sgm41512_temp_work);
 	if (ret)
 		return dev_err_probe(dev, ret, "Unable to register delayed work\n");
 
@@ -1061,6 +1211,9 @@ static int sgm4154x_probe(struct i2c_client *client)
 				     "Unable to register VBUS regulator\n");
 	}
 
+	if (sgm->temp_guard)
+		queue_delayed_work(sgm->sgm_monitor_wq, &sgm->temp_work, 0);
+
 	return 0;
 }
 
@@ -1083,7 +1236,16 @@ static int __maybe_unused sgm4154x_suspend(struct device *dev)
 		return ret;
 	cancel_delayed_work_sync(&sgm->sgm_delay_work);
 	sgm->watchdog_enable = watchdog;
-	return 0;
+
+	/* Nothing watches the temperature while asleep, so do not charge. */
+	if (sgm->temp_guard) {
+		cancel_delayed_work_sync(&sgm->temp_work);
+		scoped_guard(mutex, &sgm->lock) {
+			sgm->temp_blocked = true;
+			ret = sgm4154x_disable_charger(sgm);
+		}
+	}
+	return ret;
 }
 
 static int __maybe_unused sgm4154x_resume(struct device *dev)
@@ -1100,18 +1262,22 @@ static int __maybe_unused sgm4154x_resume(struct device *dev)
 
 	queue_delayed_work(sgm->sgm_monitor_wq,
 			   &sgm->sgm_delay_work, 0);
+	if (sgm->temp_guard)
+		queue_delayed_work(sgm->sgm_monitor_wq, &sgm->temp_work, 0);
 	return 0;
 }
 
 static SIMPLE_DEV_PM_OPS(sgm4154x_pm_ops, sgm4154x_suspend, sgm4154x_resume);
 
 static const struct i2c_device_id sgm4154x_i2c_ids[] = {
+	{ "sgm41512" },
 	{ "sgm41542" },
 	{ },
 };
 MODULE_DEVICE_TABLE(i2c, sgm4154x_i2c_ids);
 
 static const struct of_device_id sgm4154x_of_match[] = {
+	{ .compatible = "sgmicro,sgm41512", },
 	{ .compatible = "sgmicro,sgm41542", },
 	{ },
 };

@@ -68,6 +68,49 @@
 		pullup-ohm = <24000>;
 		pulldown-ohm = <0>;
 		#io-channel-cells = <0>;
+		#thermal-sensor-cells = <0>;
+	};
+
+	/*
+	 * Board sensors on the SoC's ADC, named by the stock thermal module
+	 * (board ch2, USB ch3, charger ch4; ch0 is MediaTek's AP sensor).
+	 * The reference 100k NTC with 390k to 1.8 V reads within 1 C of the
+	 * SoC sensors at idle.
+	 */
+	thermistor_ap: thermistor-ap {
+		compatible = "murata,ncp03wf104";
+		io-channels = <&auxadc 0>;
+		pullup-uv = <1800000>;
+		pullup-ohm = <390000>;
+		pulldown-ohm = <0>;
+		#thermal-sensor-cells = <0>;
+	};
+
+	thermistor_board: thermistor-board {
+		compatible = "murata,ncp03wf104";
+		io-channels = <&auxadc 2>;
+		pullup-uv = <1800000>;
+		pullup-ohm = <390000>;
+		pulldown-ohm = <0>;
+		#thermal-sensor-cells = <0>;
+	};
+
+	thermistor_usb: thermistor-usb {
+		compatible = "murata,ncp03wf104";
+		io-channels = <&auxadc 3>;
+		pullup-uv = <1800000>;
+		pullup-ohm = <390000>;
+		pulldown-ohm = <0>;
+		#thermal-sensor-cells = <0>;
+	};
+
+	thermistor_charger: thermistor-charger {
+		compatible = "murata,ncp03wf104";
+		io-channels = <&auxadc 4>;
+		pullup-uv = <1800000>;
+		pullup-ohm = <390000>;
+		pulldown-ohm = <0>;
+		#thermal-sensor-cells = <0>;
 	};
 
 	chosen {
@@ -374,6 +417,146 @@
 		interrupts-extended = <&pio 1 IRQ_TYPE_EDGE_FALLING>;
 		reset-gpios = <&pio 23 GPIO_ACTIVE_LOW>;
 		panel = <&panel>;
+	};
+};
+
+/*
+ * Board limits, as merlin: throttle everything from 50 C (battery 45 C) and
+ * shut down at 60 C. Nothing cools the USB connector or the charger, so
+ * they only shut down, at 70 C.
+ */
+&thermal_zones {
+	ap-thermal {
+		polling-delay-passive = <500>;
+		polling-delay = <1000>;
+		thermal-sensors = <&thermistor_ap>;
+
+		trips {
+			ap_alert: ap-alert {
+				temperature = <50000>;
+				hysteresis = <2000>;
+				type = "passive";
+			};
+
+			ap-crit {
+				temperature = <60000>;
+				hysteresis = <2000>;
+				type = "critical";
+			};
+		};
+
+		cooling-maps {
+			map0 {
+				trip = <&ap_alert>;
+				cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+						 <&cpu1 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+						 <&cpu2 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+						 <&cpu3 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+						 <&cpu4 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+						 <&cpu5 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+						 <&cpu6 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+						 <&cpu7 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+						 <&gpu THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+			};
+		};
+	};
+
+	board-thermal {
+		polling-delay-passive = <500>;
+		polling-delay = <1000>;
+		thermal-sensors = <&thermistor_board>;
+
+		trips {
+			board_alert: board-alert {
+				temperature = <50000>;
+				hysteresis = <2000>;
+				type = "passive";
+			};
+
+			board-crit {
+				temperature = <60000>;
+				hysteresis = <2000>;
+				type = "critical";
+			};
+		};
+
+		cooling-maps {
+			map0 {
+				trip = <&board_alert>;
+				cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+						 <&cpu1 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+						 <&cpu2 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+						 <&cpu3 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+						 <&cpu4 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+						 <&cpu5 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+						 <&cpu6 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+						 <&cpu7 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+						 <&gpu THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+			};
+		};
+	};
+
+	battery-thermal {
+		polling-delay-passive = <1000>;
+		polling-delay = <2000>;
+		thermal-sensors = <&battery_thermistor>;
+
+		trips {
+			battery_alert: battery-alert {
+				temperature = <45000>;
+				hysteresis = <2000>;
+				type = "passive";
+			};
+
+			battery-crit {
+				temperature = <60000>;
+				hysteresis = <2000>;
+				type = "critical";
+			};
+		};
+
+		cooling-maps {
+			map0 {
+				trip = <&battery_alert>;
+				cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+						 <&cpu1 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+						 <&cpu2 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+						 <&cpu3 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+						 <&cpu4 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+						 <&cpu5 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+						 <&cpu6 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+						 <&cpu7 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+						 <&gpu THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+			};
+		};
+	};
+
+	usb-thermal {
+		polling-delay-passive = <0>;
+		polling-delay = <1000>;
+		thermal-sensors = <&thermistor_usb>;
+
+		trips {
+			usb-crit {
+				temperature = <70000>;
+				hysteresis = <2000>;
+				type = "critical";
+			};
+		};
+	};
+
+	charger-thermal {
+		polling-delay-passive = <0>;
+		polling-delay = <1000>;
+		thermal-sensors = <&thermistor_charger>;
+
+		trips {
+			charger-crit {
+				temperature = <70000>;
+				hysteresis = <2000>;
+				type = "critical";
+			};
+		};
 	};
 };
 

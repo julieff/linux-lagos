@@ -400,6 +400,17 @@ static int mt6768_mt6358_dev_probe(struct platform_device *pdev)
 
 	snd_soc_card_set_drvdata(card, priv);
 
+	/* Analog amplifiers behind the codec's outputs, if the board has any. */
+	ret = snd_soc_of_parse_aux_devs(card, "aux-devs");
+	if (ret)
+		goto out_codec;
+
+	if (of_property_present(pdev->dev.of_node, "audio-routing")) {
+		ret = snd_soc_of_parse_audio_routing(card, "audio-routing");
+		if (ret)
+			goto out_codec;
+	}
+
 	ret = devm_snd_soc_register_card(&pdev->dev, card);
 
 out_codec:

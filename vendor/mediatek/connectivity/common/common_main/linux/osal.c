@@ -120,7 +120,7 @@ INT32 osal_strncmp(const PINT8 dst, const PINT8 src, UINT32 len)
 
 PINT8 osal_strcpy(PINT8 dst, const PINT8 src)
 {
-	return strncpy(dst, src, strlen(src)+1);
+	return memcpy(dst, src, strlen(src) + 1);
 }
 
 PINT8 osal_strncpy(PINT8 dst, const PINT8 src, UINT32 len)
@@ -858,7 +858,7 @@ INT32 osal_timer_stop(P_OSAL_TIMER pTimer)
 {
 	struct timer_list *timer = &pTimer->timer;
 
-	del_timer(timer);
+	timer_delete(timer);
 	return 0;
 }
 
@@ -866,7 +866,7 @@ INT32 osal_timer_stop_sync(P_OSAL_TIMER pTimer)
 {
 	struct timer_list *timer = &pTimer->timer;
 
-	del_timer_sync(timer);
+	timer_delete_sync(timer);
 	return 0;
 }
 

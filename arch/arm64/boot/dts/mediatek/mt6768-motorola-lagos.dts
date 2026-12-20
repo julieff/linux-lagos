@@ -28,9 +28,10 @@
 		voltage-min-design-microvolt = <3400000>;
 		voltage-max-design-microvolt = <4500000>;
 		constant-charge-voltage-max-microvolt = <4400000>;
-		constant-charge-current-max-microamp = <1000000>;
+		constant-charge-current-max-microamp = <480000>;
 		precharge-current-microamp = <180000>;
 		charge-term-current-microamp = <180000>;
+		operating-range-celsius = <0 45>;
 		ocv-capacity-celsius = <25>;
 		ocv-capacity-table-0 =
 			<4454000 100>, <4428763 99>, <4411556 98>, <4396470 97>, <4384185 96>,
@@ -102,12 +103,13 @@
 		#address-cells = <1>;
 		#size-cells = <0>;
 
-		/* An SGM41512SD, which the SGM41542 driver handles. */
+		/* An SGM41512SD. */
 		charger: charger@1a {
-			compatible = "sgmicro,sgm41542";
+			compatible = "sgmicro,sgm41512";
 			reg = <0x1a>;
 			interrupts-extended = <&pio 20 IRQ_TYPE_EDGE_FALLING>;
 			monitored-battery = <&battery>;
+			sgmicro,gauge = <&mt6358gauge>;
 			/* A computer's USB port: stock draws no more. */
 			input-current-limit-microamp = <500000>;
 			pinctrl-0 = <&charger_pins>;

@@ -113,6 +113,14 @@
 		#thermal-sensor-cells = <0>;
 	};
 
+	/* Stock drives it at 3.0 V for short buzzes, 2.8 V for long ones. */
+	haptic {
+		compatible = "regulator-haptic";
+		haptic-supply = <&mt6358_vibr_reg>;
+		min-microvolt = <2800000>;
+		max-microvolt = <3000000>;
+	};
+
 	chosen {
 		#address-cells = <2>;
 		#size-cells = <2>;
@@ -322,6 +330,11 @@
 
 &mt6358_vdram2_reg {
 	regulator-always-on;
+};
+
+&mt6358_vibr_reg {
+	regulator-min-microvolt = <2800000>;
+	regulator-max-microvolt = <3000000>;
 };
 
 &mt6358_vgpu_reg {

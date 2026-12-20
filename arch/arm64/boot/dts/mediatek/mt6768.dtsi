@@ -1755,6 +1755,20 @@
 			dma-requests = <4>;
 		};
 
+		btif: serial@1100c000 {
+			compatible = "mediatek,btif";
+			reg = <0 0x1100c000 0 0x1000>,
+			      <0 0x11000b80 0 0x80>,
+			      <0 0x11000c00 0 0x80>;
+			interrupts = <GIC_SPI 133 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 115 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 141 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&infracfg_ao CLK_INFRA_BTIF>,
+				 <&infracfg_ao CLK_INFRA_AP_DMA>;
+			clock-names = "btifc", "apdmac";
+			status = "disabled";
+		};
+
 		auxadc: adc@11001000 {
 			compatible = "mediatek,mt6768-auxadc", "mediatek,mt6765-auxadc";
 			reg = <0 0x11001000 0 0x1000>;

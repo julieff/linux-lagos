@@ -374,6 +374,10 @@
 	status = "okay";
 };
 
+&btif {
+	status = "okay";
+};
+
 &mt6358codec {
 	Avdd-supply = <&mt6358_vaud28_reg>;
 	status = "okay";

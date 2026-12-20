@@ -125,7 +125,8 @@ PINT8 osal_strcpy(PINT8 dst, const PINT8 src)
 
 PINT8 osal_strncpy(PINT8 dst, const PINT8 src, UINT32 len)
 {
-	return strscpy(dst, src, len);
+	strscpy(dst, src, len);
+	return dst;
 }
 
 PINT8 osal_strcat(PINT8 dst, const PINT8 src)

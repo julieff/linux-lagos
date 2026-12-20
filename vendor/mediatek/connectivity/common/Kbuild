@@ -163,6 +163,7 @@ ccflags-y += -I$(KO_CODE_PATH)/common_detect/drv_init/inc
 ccflags-y += -I$(KO_CODE_PATH)/common_detect
 ccflags-y += -I$(KO_CODE_PATH)/debug_utility
 ccflags-y += -I$(KO_CODE_PATH)/../glue
+ccflags-y += -include $(KO_CODE_PATH)/../glue/linux/gpio_legacy.h
 
 $(MODULE_NAME)-objs += common_detect/wmt_detect_pwr.o
 $(MODULE_NAME)-objs += common_detect/wmt_detect.o

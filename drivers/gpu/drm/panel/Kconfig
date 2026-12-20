@@ -205,6 +205,15 @@ config DRM_PANEL_FOCALTECH_OTA7290B
 	  to enable support for this panel. To compile this driver as a module,
 	  choose M here.
 
+config DRM_PANEL_CSOT_NT36528A
+	tristate "CSOT NT36528A DSI panel of the Moto G06"
+	depends on GPIOLIB
+	depends on OF
+	depends on DRM_MIPI_DSI
+	depends on BACKLIGHT_CLASS_DEVICE
+	help
+	  The 720x1640 video mode panel of the Motorola Moto G06 (lagos).
+
 config DRM_PANEL_DSI_CM
 	tristate "Generic DSI command mode panels"
 	depends on OF

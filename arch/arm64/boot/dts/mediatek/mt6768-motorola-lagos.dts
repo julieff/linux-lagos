@@ -294,7 +294,7 @@
 	#size-cells = <0>;
 	status = "okay";
 
-	panel@0 {
+	panel: panel@0 {
 		compatible = "csot,nt36528a-lagos";
 		reg = <0>;
 		pinctrl-0 = <&panel_pins>;
@@ -331,7 +331,54 @@
 	status = "okay";
 };
 
+/* The panel's own touch controller, started with firmware from the phone. */
+&spi2 {
+	pinctrl-0 = <&spi2_pins>;
+	pinctrl-names = "default";
+	mediatek,pad-select = <0>;
+	#address-cells = <1>;
+	#size-cells = <0>;
+	status = "okay";
+
+	touchscreen@0 {
+		compatible = "novatek,nt36528a-ts";
+		reg = <0>;
+		pinctrl-0 = <&touch_pins>;
+		pinctrl-names = "default";
+		spi-max-frequency = <9600000>;
+		/* The vendor driver sets 500 ns. */
+		spi-cs-setup-delay-ns = <500>;
+		firmware-name = "csot_novatek_ts_fw.bin";
+		interrupts-extended = <&pio 1 IRQ_TYPE_EDGE_FALLING>;
+		reset-gpios = <&pio 23 GPIO_ACTIVE_LOW>;
+		panel = <&panel>;
+	};
+};
+
 &pio {
+	spi2_pins: spi2-pins {
+		pins-bus {
+			pinmux = <PINMUX_GPIO25__FUNC_SPI2_CSB>,
+				 <PINMUX_GPIO26__FUNC_SPI2_MO>,
+				 <PINMUX_GPIO27__FUNC_SPI2_CLK>,
+				 <PINMUX_GPIO28__FUNC_SPI2_MI>;
+			drive-strength = <7>;
+		};
+	};
+
+	touch_pins: touch-pins {
+		pins-int {
+			pinmux = <PINMUX_GPIO1__FUNC_GPIO1>;
+			input-enable;
+			bias-disable;
+		};
+
+		pins-rst {
+			pinmux = <PINMUX_GPIO23__FUNC_GPIO23>;
+			bias-disable;
+		};
+	};
+
 	panel_pins: panel-pins {
 		pins-reset {
 			pinmux = <PINMUX_GPIO45__FUNC_GPIO45>;

@@ -61,8 +61,13 @@ static irqreturn_t nvt_ts_irq(int irq, void *dev_id)
 		}
 
 		slot--;
-		x = (touch[1] << 4) | (touch[3] >> 4);
-		y = (touch[2] << 4) | (touch[3] & 0x0f);
+		if (data->coords_16bit) {
+			x = get_unaligned_be16(&touch[1]);
+			y = get_unaligned_be16(&touch[3]);
+		} else {
+			x = (touch[1] << 4) | (touch[3] >> 4);
+			y = (touch[2] << 4) | (touch[3] & 0x0f);
+		}
 
 		input_mt_slot(data->input, slot);
 		input_mt_report_slot_state(data->input, MT_TOOL_FINGER, active);
@@ -209,7 +214,7 @@ int nvt_ts_probe(struct device *dev, int irq, struct regmap *regmap,
 		 const struct input_id *id,
 		 nvt_ts_upload_firmware_impl upload_firmware)
 {
-	int error, width, height, irq_type;
+	int error, width, height, irq_type, max_size;
 	struct nvt_ts_data *data;
 	const struct nvt_ts_chip_data *chip;
 	struct input_dev *input;
@@ -236,6 +241,7 @@ int nvt_ts_probe(struct device *dev, int irq, struct regmap *regmap,
 	data->irq = irq;
 	data->upload_firmware = upload_firmware;
 	data->memory_map = chip->memory_map;
+	data->coords_16bit = chip->coords_16bit;
 	dev_set_drvdata(dev, data);
 
 	/*
@@ -280,7 +286,8 @@ int nvt_ts_probe(struct device *dev, int irq, struct regmap *regmap,
 	data->max_touches = data->buf[NVT_TS_PARAMS_MAX_TOUCH];
 	irq_type = data->buf[NVT_TS_PARAMS_IRQ_TYPE];
 
-	if (width > NVT_TS_MAX_SIZE || height >= NVT_TS_MAX_SIZE ||
+	max_size = data->coords_16bit ? U16_MAX : NVT_TS_MAX_SIZE;
+	if (width > max_size || height >= max_size ||
 	    data->max_touches > NVT_TS_MAX_TOUCHES ||
 	    irq_type >= ARRAY_SIZE(nvt_ts_irq_type) ||
 	    data->buf[NVT_TS_PARAMS_CHIP_ID] != chip->chip_id) {

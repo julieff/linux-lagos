@@ -142,45 +142,6 @@
 		reg = <0 0x40000000 0 0>;
 	};
 
-	/*
-	 * The charger's bus (SCL7/SDA7), driven by software: with i2c-mt65xx every
-	 * transfer on this SoC "succeeds" and reads back zeros.
-	 */
-	i2c-charger {
-		compatible = "i2c-gpio";
-		sda-gpios = <&pio 176 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
-		scl-gpios = <&pio 175 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
-		i2c-gpio,delay-us = <5>;
-		#address-cells = <1>;
-		#size-cells = <0>;
-
-		/* An SGM41512SD. */
-		charger: charger@1a {
-			compatible = "sgmicro,sgm41512";
-			reg = <0x1a>;
-			interrupts-extended = <&pio 20 IRQ_TYPE_EDGE_FALLING>;
-			monitored-battery = <&battery>;
-			sgmicro,gauge = <&mt6358gauge>;
-			/* A computer's USB port: stock draws no more. */
-			input-current-limit-microamp = <500000>;
-			pinctrl-0 = <&charger_pins>;
-			pinctrl-names = "default";
-		};
-	};
-
-	/*
-	 * The panel's bias chip, an OCP2131 at 0x3e on SCL0/SDA0, on a bus
-	 * driven by software like the charger's.
-	 */
-	i2c-bias {
-		compatible = "i2c-gpio";
-		sda-gpios = <&pio 82 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
-		scl-gpios = <&pio 83 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
-		i2c-gpio,delay-us = <5>;
-		#address-cells = <1>;
-		#size-cells = <0>;
-	};
-
 	reg_lcd_bias_enp: regulator-lcd-bias-enp {
 		compatible = "regulator-fixed";
 		regulator-name = "lcd_bias_enp";
@@ -263,6 +224,35 @@
 
 &cpu7 {
 	proc-supply = <&mt6358_vproc11_reg>;
+};
+
+/* The panel's bias chip, an OCP2131 at 0x3e. */
+&i2c0 {
+	clock-frequency = <400000>;
+	pinctrl-0 = <&i2c0_pins>;
+	pinctrl-names = "default";
+	status = "okay";
+};
+
+/* The charger's bus. */
+&i2c7 {
+	clock-frequency = <400000>;
+	pinctrl-0 = <&i2c7_pins>;
+	pinctrl-names = "default";
+	status = "okay";
+
+	/* An SGM41512SD. */
+	charger: charger@1a {
+		compatible = "sgmicro,sgm41512";
+		reg = <0x1a>;
+		interrupts-extended = <&pio 20 IRQ_TYPE_EDGE_FALLING>;
+		monitored-battery = <&battery>;
+		sgmicro,gauge = <&mt6358gauge>;
+		/* A computer's USB port: stock draws no more. */
+		input-current-limit-microamp = <500000>;
+		pinctrl-0 = <&charger_pins>;
+		pinctrl-names = "default";
+	};
 };
 
 &keyboard {
@@ -574,6 +564,24 @@
 };
 
 &pio {
+	i2c0_pins: i2c0-pins {
+		pins-bus {
+			pinmux = <PINMUX_GPIO82__FUNC_SDA0>,
+				 <PINMUX_GPIO83__FUNC_SCL0>;
+			bias-pull-up;
+			input-enable;
+		};
+	};
+
+	i2c7_pins: i2c7-pins {
+		pins-bus {
+			pinmux = <PINMUX_GPIO175__FUNC_SCL7>,
+				 <PINMUX_GPIO176__FUNC_SDA7>;
+			bias-pull-up;
+			input-enable;
+		};
+	};
+
 	spi2_pins: spi2-pins {
 		pins-bus {
 			pinmux = <PINMUX_GPIO25__FUNC_SPI2_CSB>,

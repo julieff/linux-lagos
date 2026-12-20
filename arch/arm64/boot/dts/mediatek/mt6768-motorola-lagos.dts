@@ -125,6 +125,7 @@
 		compatible = "mediatek,mt6768-sound";
 		mediatek,platform = <&afe>;
 		mediatek,audio-codec = <&mt6358codec>;
+		mediatek,accdet = <&accdet>;
 		aux-devs = <&speaker_amp>;
 		audio-routing =
 			"AMP IN1", "Receiver",
@@ -972,6 +973,10 @@
 
 &pmic {
 	interrupts-extended = <&pio 144 IRQ_TYPE_LEVEL_HIGH>;
+
+	accdet: accdet {
+		compatible = "mediatek,mt6358-accdet";
+	};
 };
 
 &pwrap {

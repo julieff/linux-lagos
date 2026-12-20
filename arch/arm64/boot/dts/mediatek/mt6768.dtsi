@@ -1755,6 +1755,25 @@
 			dma-requests = <4>;
 		};
 
+		consys: consys@18002000 {
+			compatible = "mediatek,mt6768-consys";
+			reg = <0 0x18002000 0 0x1000>,
+			      <0 0x10007000 0 0x100>,
+			      <0 0x10001000 0 0x1000>,
+			      <0 0x10006000 0 0x1000>,
+			      <0 0x18007000 0 0x1000>,
+			      <0 0x180b1000 0 0x1000>,
+			      <0 0x180a3000 0 0x1000>,
+			      <0 0x180a5000 0 0x800>,
+			      <0 0x180c1000 0 0x1000>,
+			      <0 0x18004000 0 0x1000>;
+			interrupts = <GIC_SPI 284 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 78 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 287 IRQ_TYPE_EDGE_RISING>;
+			power-domains = <&spm MT6768_POWER_DOMAIN_CONN>;
+			status = "disabled";
+		};
+
 		btif: serial@1100c000 {
 			compatible = "mediatek,btif";
 			reg = <0 0x1100c000 0 0x1000>,

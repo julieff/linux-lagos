@@ -178,6 +178,7 @@ static const struct mfd_cell mt6358_devs[] = {
 		    "mediatek,mt6358-gauge"),
 	MFD_CELL_OF("mt6358-accdet", mt6358_accdet_resources, NULL, 0, 0,
 		    "mediatek,mt6358-accdet"),
+	MFD_CELL_OF("mt6358-consys", NULL, NULL, 0, 0, "mediatek,mt6358-consys"),
 };
 
 static const struct mfd_cell mt6359_devs[] = {

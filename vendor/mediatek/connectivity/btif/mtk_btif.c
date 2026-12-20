@@ -1097,9 +1097,7 @@ unsigned int btif_dma_rx_data_receiver(struct _MTK_DMA_INFO_STR_ *p_dma_info,
 	unsigned int index = 0;
 	struct _mtk_btif_ *p_btif = &(g_btif[index]);
 
-	/* Although we use coherent DMA, we still need to flush cache. */
-	/* Or some data might be inconsistent. */
-	dcache_clean_poc((unsigned long)p_buf, (unsigned long)p_buf + buf_len);
+	/* The buffer is coherent DMA memory: no cache maintenance needed. */
 
 	btif_bbs_write(&(p_btif->btif_buf), p_buf, buf_len);
 /*save DMA Rx packet here*/
@@ -2513,14 +2511,8 @@ static int _btif_rx_btm_init(struct _mtk_btif_ *p_btif)
 #if ENABLE_BTIF_RX_THREAD_RT_SCHED
 		{
 			int i_ret = -1;
-			int policy = SCHED_FIFO;
-			struct sched_param param;
-
-			param.sched_priority = MAX_RT_PRIO - 20;
-			i_ret = sched_setscheduler(p_btif->p_task, policy,
-					&param);
-			if (i_ret != 0)
-				BTIF_WARN_FUNC("set RT to workqueue failed\n");
+			sched_set_fifo(p_btif->p_task);
+			i_ret = 0;
 			else
 				BTIF_INFO_FUNC("set RT to workqueue succeed\n");
 		}

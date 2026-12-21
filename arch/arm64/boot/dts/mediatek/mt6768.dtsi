@@ -1774,6 +1774,13 @@
 			status = "disabled";
 		};
 
+		wifi: wifi@18000000 {
+			compatible = "mediatek,wifi";
+			reg = <0 0x18000000 0 0x100000>;
+			interrupts = <GIC_SPI 285 IRQ_TYPE_LEVEL_LOW>;
+			status = "disabled";
+		};
+
 		btif: serial@1100c000 {
 			compatible = "mediatek,btif";
 			reg = <0 0x1100c000 0 0x1000>,

@@ -201,6 +201,15 @@
 			alloc-ranges = <0 0x40000000 0 0x80000000>;
 		};
 
+		/* DMA memory of the Wi-Fi block; stock lets the kernel place it too. */
+		wifi_mem: wifi-reserve-memory {
+			compatible = "shared-dma-pool";
+			no-map;
+			size = <0 0x410000>;
+			alignment = <0 0x1000000>;
+			alloc-ranges = <0 0x40000000 0 0x80000000>;
+		};
+
 		/* Where stock keeps its pstore: LK copies it to expdb after a crash. */
 		ramoops@4d010000 {
 			compatible = "ramoops";
@@ -391,6 +400,11 @@
 	/* The PMIC has one 3.3 V rail; stock switches it for Bluetooth and Wi-Fi separately. */
 	vcn33_bt-supply = <&mt6358_vcn33_reg>;
 	vcn33_wifi-supply = <&mt6358_vcn33_reg>;
+	status = "okay";
+};
+
+&wifi {
+	memory-region = <&wifi_mem>;
 	status = "okay";
 };
 

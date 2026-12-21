@@ -152,6 +152,12 @@ const struct mtk_regdomain my_regdom_cz = {
 	.prRegdRules = &regdom_cz_nl
 };
 
+/* Slovakia: the same rules as the Czech Republic and the Netherlands (ETSI). */
+const struct mtk_regdomain my_regdom_sk = {
+	.country_code = "SK",
+	.prRegdRules = &regdom_cz_nl
+};
+
 const struct mtk_regdomain my_regdom_jp = {
 	.country_code = "JP",
 	.prRegdRules = &regdom_jp
@@ -171,6 +177,7 @@ const struct mtk_regdomain *g_prRegRuleTable[] = {
 	&my_regdom_cn,
 	&my_regdom_nl,
 	&my_regdom_cz,
+	&my_regdom_sk,
 	&my_regdom_jp,
 	&my_regdom_tr,
 	NULL /* this NULL SHOULD be at the end of the array */

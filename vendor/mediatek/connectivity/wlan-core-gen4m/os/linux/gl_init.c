@@ -175,8 +175,9 @@ MODULE_LICENSE("Dual BSD/GPL");
 /*
  * Regulatory country (ISO 3166 alpha-2, e.g. "SK"). cfg80211 asks the driver
  * for the country while the wiphy registers, before the adapter is ready, and
- * the driver then ignores it; so the country is handed over again once the
- * probe has finished. Empty keeps the world domain.
+ * the driver then ignores it; and the wiphy is self-managed, so a hint from
+ * user space does not reach the driver either. The country is applied through
+ * the driver's own table once the probe has finished. Empty keeps the default.
  */
 static char *gprcountry;
 module_param_named(country, gprcountry, charp, 0444);
@@ -8864,7 +8865,14 @@ static int32_t wlanProbe(void *pvData, void *pvDriverData)
 			char acCountry[3] = { gprcountry[0], gprcountry[1], 0 };
 
 			DBGLOG(INIT, STATE, "regulatory country %s\n", acCountry);
-			kalRegulatoryHint(acCountry);
+			/*
+			 * The wiphy is self-managed: the driver's own table
+			 * decides the channels and powers, and hands them to
+			 * cfg80211 (a regulatory hint would not reach it).
+			 */
+			rlmDomainSetCountryCode(acCountry, 2);
+			rlmDomainCountryCodeUpdate(prAdapter,
+				rlmDomainAlpha2ToU32(acCountry, 2), TRUE);
 		}
 
 		DBGLOG(INIT, INFO,

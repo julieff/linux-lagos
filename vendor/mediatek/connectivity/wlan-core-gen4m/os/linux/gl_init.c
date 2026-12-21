@@ -9730,6 +9730,18 @@ static int initWlan(void)
 	else
 		wlan_pinctrl_action(chip, WLAN_PINCTRL_MSG_FUNC_PTA_UART_INIT);
 
+#if CFG_MTK_ANDROID_WMT
+	/*
+	 * Android registers with WMT only when its HAL has handed over the
+	 * NVRAM. Without that service, do it here: the driver then uses the
+	 * default settings ("Nvram not available").
+	 */
+	if (!g_IsPlatCbsRegistered) {
+		register_plat_connsys_cbs();
+		g_IsPlatCbsRegistered = TRUE;
+	}
+#endif
+
 	DBGLOG(INIT, INFO, "initWlan::End\n");
 
 INIT_WLAN_RETURN:

@@ -206,6 +206,8 @@ static int axiDmaSetup(struct platform_device *pdev,
 	if (ret)
 		goto exit;
 	ret = of_reserved_mem_device_init(&pdev->dev);
+	if (ret == -EBUSY)	/* assigned by an earlier probe: keep using it */
+		ret = 0;
 	if (ret) {
 		DBGLOG(INIT, ERROR, "of_reserved_mem_device_init failed(%d).\n",
 				ret);
@@ -468,6 +470,7 @@ static void mtk_axi_remove(struct platform_device *pdev)
 	halFreeHifMem(pdev, WIFI_RSV_MEM_WFDMA);
 #endif
 	emi_mem_uninit(prChipInfo, pdev);
+	of_reserved_mem_device_release(&pdev->dev);
 	platform_set_drvdata(pdev, NULL);
 
 #if (KERNEL_VERSION(6, 11, 0) > LINUX_VERSION_CODE)

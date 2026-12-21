@@ -172,6 +172,16 @@ MODULE_SUPPORTED_DEVICE(NIC_NAME);
 /* MODULE_LICENSE("MTK Propietary"); */
 MODULE_LICENSE("Dual BSD/GPL");
 
+/*
+ * Regulatory country (ISO 3166 alpha-2, e.g. "SK"). cfg80211 asks the driver
+ * for the country while the wiphy registers, before the adapter is ready, and
+ * the driver then ignores it; so the country is handed over again once the
+ * probe has finished. Empty keeps the world domain.
+ */
+static char *gprcountry;
+module_param_named(country, gprcountry, charp, 0444);
+MODULE_PARM_DESC(country, "regulatory country code, e.g. SK");
+
 #ifdef CFG_DRIVER_INF_NAME_CHANGE
 char *gprifnamesta = "";
 char *gprifnamep2p = "";
@@ -8849,6 +8859,13 @@ static int32_t wlanProbe(void *pvData, void *pvDriverData)
 		if (get_wifi_test_mode_fwdl() == 1)
 			wlanSetRFTestModeCMD(prGlueInfo, 1);
 #endif
+
+		if (gprcountry && strlen(gprcountry) == 2) {
+			char acCountry[3] = { gprcountry[0], gprcountry[1], 0 };
+
+			DBGLOG(INIT, STATE, "regulatory country %s\n", acCountry);
+			kalRegulatoryHint(acCountry);
+		}
 
 		DBGLOG(INIT, INFO,
 		       "wlanProbe: probe success, feature set: 0x%llx, persistNetdev: %d\n",

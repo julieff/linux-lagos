@@ -2456,6 +2456,9 @@ else
 endif
 
 ccflags-y += -DDBG=0
+# Log errors, warnings, state and events only; the INFO class prints two
+# throughput lines every second, which flood the journal.
+ccflags-y += -DCFG_DEFAULT_DBG_LEVEL=0x0F
 ccflags-y += -I$(KO_CODE_PATH)/os -I$(KO_CODE_PATH)/os/$(os)/include
 ccflags-y += -I$(KO_CODE_PATH)/include -I$(KO_CODE_PATH)/include/nic -I$(KO_CODE_PATH)/include/mgmt -I$(KO_CODE_PATH)/include/chips -I$(KO_CODE_PATH)/include/wpa_supp
 ifeq ($(CONFIG_MTK_WIFI_NAN), y)

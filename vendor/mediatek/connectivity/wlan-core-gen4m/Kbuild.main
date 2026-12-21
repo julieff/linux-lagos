@@ -165,6 +165,7 @@ ccflags-y += -DCFG_KERNEL_AN13_515=$(CFG_KERNEL_AN13_515)
 ccflags-y += -DCFG_KERNEL_AN14_515=$(CFG_KERNEL_AN14_515)
 
 ccflags-y += $(call cc-disable-warning, unused-but-set-variable)
+ccflags-y += -include $(srctree)/vendor/mediatek/connectivity/glue/wlan_compat.h
 ccflags-y += $(call cc-disable-warning, attribute-warning)
 ccflags-y += $(call cc-disable-warning, cast-function-type-strict)
 #ccflags-y:=$(filter-out -U$(WLAN_CHIP_ID),$(ccflags-y))

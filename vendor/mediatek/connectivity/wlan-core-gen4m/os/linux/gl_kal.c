@@ -2079,14 +2079,8 @@ uint32_t kal_is_skb_gro(struct ADAPTER *prAdapter, uint8_t ucBssIdx)
 
 static inline void napi_gro_flush_list(struct napi_struct *napi)
 {
+	/* The kernel no longer exposes napi->rx_list: nothing more to flush. */
 	napi_gro_flush(napi, false);
-#if KERNEL_VERSION(5, 4, 0) <= CFG80211_VERSION_CODE
-	if (napi->rx_count) {
-		netif_receive_skb_list(&napi->rx_list);
-		INIT_LIST_HEAD(&napi->rx_list);
-		napi->rx_count = 0;
-	}
-#endif
 }
 
 static inline void kal_gro_flush_queue(struct GLUE_INFO *prGlueInfo)
@@ -2123,12 +2117,7 @@ void kal_gro_flush(struct ADAPTER *prAdapter)
 		prWifiVar->ucGROFlushTimeout)) {
 		napi_gro_flush(&prGlueInfo->napi, false);
 		DBGLOG_LIMITED(INIT, TRACE, "napi_gro_flush.\n");
-#if KERNEL_VERSION(5, 4, 0) <= CFG80211_VERSION_CODE
-		prGlueInfo->u4PendingFlushNum =
-			prGlueInfo->napi.rx_count;
-#else
 		prGlueInfo->u4PendingFlushNum = 0;
-#endif
 	} else
 		prGlueInfo->u4PendingFlushNum++;
 
@@ -12849,7 +12838,7 @@ enum ENUM_WLAN_FB_EVENT kalGetMtkDispEvent(const uint8_t *fn,
 	int32_t *pData = (int32_t *)data;
 	enum ENUM_WLAN_FB_EVENT eEvent = WLAN_FB_EVENT_IGNORE;
 
-	if (event != MTK_DISP_EARLY_EVENT_BLANK)
+	if (event != MTK_DISP_EVENT_BLANK)
 		goto end;
 
 	blank = *pData;
@@ -14955,7 +14944,7 @@ void kalSetThreadSchPolicyPriority(struct GLUE_INFO *prGlueInfo)
 }
 
 #if KERNEL_VERSION(5, 4, 0) <= CFG80211_VERSION_CODE
-MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);
+MODULE_IMPORT_NS("VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver");
 #endif
 
 /* For Linux kernel version wrapper */
@@ -15013,7 +15002,7 @@ uint8_t kalRxGroInit(struct net_device *prDev)
 void kalNapiThreadedInit(struct GLUE_INFO *prGlueInfo)
 {
 #if KERNEL_VERSION(5, 15, 0) <= CFG80211_VERSION_CODE
-	if (dev_set_threaded(&prGlueInfo->dummy_dev, TRUE) != 0) {
+	if (dev_set_threaded(prGlueInfo->dummy_dev, TRUE) != 0) {
 		prGlueInfo->napi_thread = NULL;
 		DBGLOG(INIT, ERROR, "Napi Threaded Init Fail\n");
 	} else {
@@ -15037,12 +15026,14 @@ uint8_t kalNapiInit(struct GLUE_INFO *prGlueInfo)
 	spin_lock_init(&prGlueInfo->napi_spinlock);
 	skb_queue_head_init(&prGlueInfo->rRxNapiSkbQ);
 	/* use dummy device to register napi */
-	init_dummy_netdev(&prGlueInfo->dummy_dev);
+	prGlueInfo->dummy_dev = alloc_netdev_dummy(0);
+	if (!prGlueInfo->dummy_dev)
+		return 1;
 #if (KERNEL_VERSION(6, 1, 0) <= CFG80211_VERSION_CODE)
-	netif_napi_add(&prGlueInfo->dummy_dev, &prGlueInfo->napi,
+	netif_napi_add(prGlueInfo->dummy_dev, &prGlueInfo->napi,
 			kalNapiPoll);
 #else
-	netif_napi_add(&prGlueInfo->dummy_dev, &prGlueInfo->napi,
+	netif_napi_add(prGlueInfo->dummy_dev, &prGlueInfo->napi,
 			kalNapiPoll, NAPI_POLL_WEIGHT);
 #endif
 #if CFG_SUPPORT_RX_NAPI_THREADED
@@ -15058,6 +15049,8 @@ uint8_t kalNapiInit(struct GLUE_INFO *prGlueInfo)
 uint8_t kalNapiUninit(struct GLUE_INFO *prGlueInfo)
 {
 	netif_napi_del(&prGlueInfo->napi);
+	free_netdev(prGlueInfo->dummy_dev);
+	prGlueInfo->dummy_dev = NULL;
 #if CFG_SUPPORT_RX_NAPI_THREADED
 	kalNapiThreadedUninit(prGlueInfo);
 #endif /* CFG_SUPPORT_RX_NAPI_THREADED */

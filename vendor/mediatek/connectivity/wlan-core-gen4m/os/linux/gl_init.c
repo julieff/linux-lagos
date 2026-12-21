@@ -1290,6 +1290,129 @@ const uint32_t mtk_cipher_suites[] = {
 	WLAN_CIPHER_SUITE_NO_GROUP_ADDR
 };
 
+/*
+ * cfg80211 in current kernels passes a wireless_dev where this driver (written
+ * for Android's 5.15) takes a net_device, a key type instead of a pairwise flag,
+ * and a radio or link index in a few more places. These adapters give the
+ * driver's functions the arguments they expect.
+ */
+static int lagos_cfg_add_key(struct wiphy *wiphy, struct wireless_dev *wdev,
+			     int link_id, u8 key_index,
+			     enum nl80211_key_type type, const u8 *mac_addr,
+			     struct key_params *params)
+{
+	return mtk_cfg_add_key(wiphy, wdev->netdev, link_id, key_index,
+			       type == NL80211_KEYTYPE_PAIRWISE, mac_addr,
+			       params);
+}
+
+static int lagos_cfg_get_key(struct wiphy *wiphy, struct wireless_dev *wdev,
+			     int link_id, u8 key_index,
+			     enum nl80211_key_type type, const u8 *mac_addr,
+			     void *cookie,
+			     void (*callback)(void *cookie, struct key_params *))
+{
+	return mtk_cfg_get_key(wiphy, wdev->netdev, link_id, key_index,
+			       type == NL80211_KEYTYPE_PAIRWISE, mac_addr,
+			       cookie, callback);
+}
+
+static int lagos_cfg_del_key(struct wiphy *wiphy, struct wireless_dev *wdev,
+			     int link_id, u8 key_index,
+			     enum nl80211_key_type type, const u8 *mac_addr)
+{
+	return mtk_cfg_del_key(wiphy, wdev->netdev, link_id, key_index,
+			       type == NL80211_KEYTYPE_PAIRWISE, mac_addr);
+}
+
+static int lagos_cfg_set_default_mgmt_key(struct wiphy *wiphy,
+					  struct wireless_dev *wdev,
+					  int link_id, u8 key_index)
+{
+	return mtk_cfg_set_default_mgmt_key(wiphy, wdev->netdev, link_id,
+					    key_index);
+}
+
+static int lagos_cfg_get_station(struct wiphy *wiphy,
+				 struct wireless_dev *wdev, const u8 *mac,
+				 struct station_info *sinfo)
+{
+	return mtk_cfg_get_station(wiphy, wdev->netdev, mac, sinfo);
+}
+
+#if CFG_SUPPORT_TDLS
+static int lagos_cfg_change_station(struct wiphy *wiphy,
+				    struct wireless_dev *wdev, const u8 *mac,
+				    struct station_parameters *params)
+{
+	return mtk_cfg_change_station(wiphy, wdev->netdev, mac, params);
+}
+
+static int lagos_cfg_add_station(struct wiphy *wiphy,
+				 struct wireless_dev *wdev, const u8 *mac,
+				 struct station_parameters *params)
+{
+	return mtk_cfg_add_station(wiphy, wdev->netdev, mac, params);
+}
+#endif
+
+static int lagos_cfg_del_station(struct wiphy *wiphy,
+				 struct wireless_dev *wdev,
+				 struct station_del_parameters *params)
+{
+	return mtk_cfg_del_station(wiphy, wdev->netdev, params);
+}
+
+/* The core now picks the cookie; the driver keeps it as its own. */
+static int lagos_cfg_remain_on_channel(struct wiphy *wiphy,
+				       struct wireless_dev *wdev,
+				       struct ieee80211_channel *chan,
+				       unsigned int duration, u64 cookie,
+				       const u8 *rx_addr)
+{
+	return mtk_cfg_remain_on_channel(wiphy, wdev, chan, duration,
+					 &cookie);
+}
+
+static int lagos_cfg_mgmt_tx(struct wiphy *wiphy, struct wireless_dev *wdev,
+			     struct cfg80211_mgmt_tx_params *params,
+			     u64 cookie)
+{
+	return mtk_cfg_mgmt_tx(wiphy, wdev, params, &cookie);
+}
+
+#if (CFG_SUPPORT_DFS_MASTER == 1)
+static int lagos_cfg_start_radar_detection(struct wiphy *wiphy,
+					   struct net_device *dev,
+					   struct cfg80211_chan_def *chandef,
+					   u32 cac_time_ms, int link_id)
+{
+	return mtk_cfg_start_radar_detection(wiphy, dev, chandef, cac_time_ms);
+}
+#endif
+
+#if (CFG_ENABLE_WIFI_DIRECT_CFG_80211 != 0)
+static int lagos_cfg_set_wiphy_params(struct wiphy *wiphy, int radio_idx,
+				      u32 changed)
+{
+	return mtk_cfg_set_wiphy_params(wiphy, changed);
+}
+
+static int lagos_cfg_set_txpower(struct wiphy *wiphy,
+				 struct wireless_dev *wdev, int radio_idx,
+				 enum nl80211_tx_power_setting type, int mbm)
+{
+	return mtk_cfg_set_txpower(wiphy, wdev, type, mbm);
+}
+
+static int lagos_cfg_get_txpower(struct wiphy *wiphy,
+				 struct wireless_dev *wdev, int radio_idx,
+				 unsigned int link_id, int *dbm)
+{
+	return mtk_cfg_get_txpower(wiphy, wdev, dbm);
+}
+#endif
+
 static struct cfg80211_ops mtk_cfg_ops = {
 	.add_virtual_intf = mtk_cfg_add_iface,
 	.del_virtual_intf = mtk_cfg_del_iface,
@@ -1299,23 +1422,23 @@ static struct cfg80211_ops mtk_cfg_ops = {
 	.add_intf_link = mtk_cfg_add_intf_link,
 	.del_intf_link = mtk_cfg_del_intf_link,
 #endif
-	.add_key = mtk_cfg_add_key,
-	.get_key = mtk_cfg_get_key,
-	.del_key = mtk_cfg_del_key,
-	.set_default_mgmt_key = mtk_cfg_set_default_mgmt_key,
+	.add_key = lagos_cfg_add_key,
+	.get_key = lagos_cfg_get_key,
+	.del_key = lagos_cfg_del_key,
+	.set_default_mgmt_key = lagos_cfg_set_default_mgmt_key,
 #if (CFG_SUPPORT_BCN_PROT == 1) && \
 	(KERNEL_VERSION(5, 4, 0) <= CFG80211_VERSION_CODE)
 	.set_default_beacon_key = mtk_cfg_set_default_beacon_key,
 #endif
 	.set_default_key = mtk_cfg_set_default_key,
-	.get_station = mtk_cfg_get_station,
+	.get_station = lagos_cfg_get_station,
 #if (CFG_ADVANCED_80211_MLO == 1) || \
 	(KERNEL_VERSION(6, 1, 0) <= CFG80211_VERSION_CODE)
 	.get_channel = mtk_cfg_get_channel,
 #endif
 #if CFG_SUPPORT_TDLS
-	.change_station = mtk_cfg_change_station,
-	.add_station = mtk_cfg_add_station,
+	.change_station = lagos_cfg_change_station,
+	.add_station = lagos_cfg_add_station,
 	.tdls_oper = mtk_cfg_tdls_oper,
 	.tdls_mgmt = mtk_cfg_tdls_mgmt,
 #if CFG_SUPPORT_TDLS_OFFCHANNEL
@@ -1323,7 +1446,7 @@ static struct cfg80211_ops mtk_cfg_ops = {
 	.tdls_cancel_channel_switch = mtk_tdls_cancel_channel_switch,
 #endif
 #endif
-	.del_station = mtk_cfg_del_station,	/* AP/P2P use this function */
+	.del_station = lagos_cfg_del_station,	/* AP/P2P use this function */
 	.scan = mtk_cfg_scan,
 #if KERNEL_VERSION(4, 5, 0) <= CFG80211_VERSION_CODE
 	.abort_scan = mtk_cfg_abort_scan,
@@ -1353,9 +1476,9 @@ static struct cfg80211_ops mtk_cfg_ops = {
 	.assoc = mtk_cfg_assoc,
 
 	/* Action Frame TX/RX */
-	.remain_on_channel = mtk_cfg_remain_on_channel,
+	.remain_on_channel = lagos_cfg_remain_on_channel,
 	.cancel_remain_on_channel = mtk_cfg_cancel_remain_on_channel,
-	.mgmt_tx = mtk_cfg_mgmt_tx,
+	.mgmt_tx = lagos_cfg_mgmt_tx,
 	/* .mgmt_tx_cancel_wait        = mtk_cfg80211_mgmt_tx_cancel_wait, */
 #if KERNEL_VERSION(5, 8, 0) > CFG80211_VERSION_CODE
 	.mgmt_frame_register = mtk_cfg_mgmt_frame_register,
@@ -1369,7 +1492,7 @@ static struct cfg80211_ops mtk_cfg_ops = {
 #endif
 
 #if (CFG_SUPPORT_DFS_MASTER == 1)
-	.start_radar_detection = mtk_cfg_start_radar_detection,
+	.start_radar_detection = lagos_cfg_start_radar_detection,
 #if KERNEL_VERSION(3, 13, 0) <= CFG80211_VERSION_CODE
 	.channel_switch = mtk_cfg_channel_switch,
 #endif
@@ -1383,10 +1506,10 @@ static struct cfg80211_ops mtk_cfg_ops = {
 	.start_ap = mtk_cfg_start_ap,
 	.change_beacon = mtk_cfg_change_beacon,
 	.stop_ap = mtk_cfg_stop_ap,
-	.set_wiphy_params = mtk_cfg_set_wiphy_params,
+	.set_wiphy_params = lagos_cfg_set_wiphy_params,
 	.set_bitrate_mask = mtk_cfg_set_bitrate_mask,
-	.set_tx_power = mtk_cfg_set_txpower,
-	.get_tx_power = mtk_cfg_get_txpower,
+	.set_tx_power = lagos_cfg_set_txpower,
+	.get_tx_power = lagos_cfg_get_txpower,
 #endif
 	.update_ft_ies = mtk_cfg80211_update_ft_ies,
 #ifdef CFG_SUPPORT_SNIFFER_RADIOTAP
@@ -4650,7 +4773,7 @@ const struct net_device_ops wlan_netdev_ops = {
 	.ndo_stop = wlanStop,
 	.ndo_set_rx_mode = wlanSetMulticastList,
 	.ndo_get_stats = wlanGetStats,
-	.ndo_do_ioctl = wlanDoIOCTL,
+	.ndo_eth_ioctl = wlanDoIOCTL,
 #if KERNEL_VERSION(5, 15, 0) <= LINUX_VERSION_CODE
 	.ndo_siocdevprivate = wlanDoPrivIOCTL,
 #endif

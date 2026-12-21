@@ -322,8 +322,9 @@ static ssize_t procDriverCmdRead(struct file *filp, char __user *buf,
 }
 
 #if KERNEL_VERSION(5, 6, 0) <= CFG80211_VERSION_CODE
+/* The kernel no longer has proc_read/proc_write: the entries below are
+ * created without them until their handlers move to proc_read_buf/proc_write_buf. */
 static const struct proc_ops drivercmd_ops = {
-	.proc_write = procDriverCmdWrite,
 };
 #else
 static const struct file_operations drivercmd_ops = {
@@ -456,7 +457,6 @@ static ssize_t procCSIDataRead(struct file *filp,
 }
 #if KERNEL_VERSION(5, 6, 0) <= CFG80211_VERSION_CODE
 static const struct proc_ops csidata_ops = {
-	.proc_read = procCSIDataRead,
 	.proc_open = procCSIDataOpen,
 	.proc_release = procCSIDataRelease,
 };
@@ -575,8 +575,6 @@ freeBuf:
 
 #if KERNEL_VERSION(5, 6, 0) <= CFG80211_VERSION_CODE
 static const struct proc_ops country_ops = {
-	.proc_read = procCountryRead,
-	.proc_write = procCountryWrite,
 };
 #else
 static const struct file_operations country_ops = {
@@ -661,7 +659,6 @@ static unsigned int procCoreDumpPoll(struct file *file, poll_table *wait)
 
 #if KERNEL_VERSION(5, 6, 0) <= CFG80211_VERSION_CODE
 static const struct proc_ops coredump_ops = {
-	.proc_read = procCoreDumpRead,
 	.proc_poll = procCoreDumpPoll
 };
 #else
@@ -830,8 +827,6 @@ freeBuf:
 
 #if KERNEL_VERSION(5, 6, 0) <= CFG80211_VERSION_CODE
 static const struct proc_ops proc_pkt_delay_dbg_ops = {
-	.proc_read = procPktDelayDbgCfgRead,
-	.proc_write = procPktDelayDbgCfgWrite,
 };
 #else
 static const struct file_operations proc_pkt_delay_dbg_ops = {
@@ -946,7 +941,6 @@ static int procEfuseDumpOpen(struct inode *inode, struct file *file)
 #if KERNEL_VERSION(5, 6, 0) <= CFG80211_VERSION_CODE
 static const struct proc_ops efusedump_ops = {
 	.proc_open = procEfuseDumpOpen,
-	.proc_read = seq_read,
 	.proc_lseek = seq_lseek,
 	.proc_release = seq_release,
 };
@@ -1453,8 +1447,6 @@ freeBuf:
 
 #if KERNEL_VERSION(5, 6, 0) <= CFG80211_VERSION_CODE
 static const struct proc_ops dbglevel_ops = {
-	.proc_read = procDbgLevelRead,
-	.proc_write = procDbgLevelWrite,
 };
 #else
 static const struct file_operations dbglevel_ops = {
@@ -1601,8 +1593,6 @@ static ssize_t procMCRWrite(struct file *file, const char __user *buffer,
 
 #if KERNEL_VERSION(5, 6, 0) <= CFG80211_VERSION_CODE
 static const struct proc_ops mcr_ops = {
-	.proc_read = procMCRRead,
-	.proc_write = procMCRWrite,
 };
 #else
 static const struct file_operations mcr_ops = {
@@ -1812,8 +1802,6 @@ freeBuf:
 
 #if KERNEL_VERSION(5, 6, 0) <= CFG80211_VERSION_CODE
 static const struct proc_ops cfg_ops = {
-	.proc_read = procCfgRead,
-	.proc_write = procCfgWrite,
 };
 #else
 static const struct file_operations cfg_ops = {
@@ -2294,8 +2282,6 @@ static ssize_t cfgWrite(struct file *filp, const char __user *buf,
 }
 #if KERNEL_VERSION(5, 6, 0) <= CFG80211_VERSION_CODE
 static const struct proc_ops fwcfg_ops = {
-	.proc_read = cfgRead,
-	.proc_write = cfgWrite,
 };
 #else
 static const struct file_operations fwcfg_ops = {

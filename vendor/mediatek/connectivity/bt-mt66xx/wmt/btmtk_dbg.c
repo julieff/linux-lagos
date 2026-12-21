@@ -376,30 +376,16 @@ ssize_t bt_dbg_write(struct file *filp, const char __user *buffer, size_t count,
 int bt_dev_dbg_init(void)
 {
 	int i_ret = 0;
-#if (LINUX_VERSION_CODE <= KERNEL_VERSION(5,6,0))
-	static const struct file_operations bt_dbg_fops = {
-		.owner = THIS_MODULE,
-		.read = bt_dbg_read,
-		.write = bt_dbg_write,
-	};
-#else
-	static const struct proc_ops bt_dbg_fops = {
-		.proc_read = bt_dbg_read,
-		.proc_write = bt_dbg_write,
-	};
-#endif
-
 	// initialize debug function struct
 	g_bt_dbg_st.trx_enable = FALSE;
 	g_bt_dbg_st.trx_opcode = 0;
 	g_bt_dbg_st.trx_cb = bt_dbg_user_trx_cb;
 	init_completion(&g_bt_dbg_st.trx_comp);
 
-	g_bt_dbg_entry = proc_create(BT_DBG_PROCNAME, 0664, NULL, &bt_dbg_fops);
-	if (g_bt_dbg_entry == NULL) {
-		BT_LOG_PRT_ERR("Unable to create [%s] bt proc entry\n", BT_DBG_PROCNAME);
-		i_ret = -1;
-	}
+	/* Lagos: the /proc debug file of the Android tools is not created
+	 * (proc_ops lost its read/write members); bt_dbg_read/bt_dbg_write stay
+	 * for a port to proc_read_buf/proc_write_buf.
+	 */
 
 	mutex_init(&g_bt_lock);
 

@@ -212,7 +212,8 @@ static int mt7615_add_interface(struct ieee80211_hw *hw,
 	mvif->mt76.omac_idx = idx;
 
 	mvif->mt76.band_idx = ext_phy;
-	mvif->mt76.wmm_idx = vif->type != NL80211_IFTYPE_AP;
+	/* MT6768 sends nothing from the queues of the second set */
+	mvif->mt76.wmm_idx = vif->type != NL80211_IFTYPE_AP && !is_mt6768(dev);
 	mvif->mt76.wcid = &mvif->sta.wcid;
 	if (ext_phy)
 		mvif->mt76.wmm_idx += 2;

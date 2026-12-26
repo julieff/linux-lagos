@@ -49,8 +49,8 @@ config MT6768_WMAC_KUNIT_TEST
 	depends on KUNIT
 	default KUNIT_ALL_TESTS
 	help
-	  Tests of the firmware file parser and the power limits. If unsure,
-	  say N.
+	  Tests of the firmware file parser, the power limits and the station
+	  command. If unsure, say N.
 
 config MT7663_USB_SDIO_COMMON
 	tristate

@@ -12,6 +12,7 @@
 #include "eeprom.h"
 #include "mt6768_fw.h"
 #include "mt6768_power.h"
+#include "mt6768_sta.h"
 
 static bool prefer_offload_fw = true;
 module_param(prefer_offload_fw, bool, 0644);
@@ -1084,6 +1085,109 @@ static const struct mt7615_mcu_ops sta_update_ops = {
 };
 
 static int
+mt6768_mcu_sta_ba(struct mt7615_dev *dev, struct ieee80211_ampdu_params *params,
+		  bool enable, bool tx)
+{
+	struct mt7615_sta *msta = (struct mt7615_sta *)params->sta->drv_priv;
+	struct sk_buff *skb;
+
+	skb = mt76_connac_mcu_alloc_sta_req(&dev->mt76, &msta->vif->mt76,
+					    &msta->wcid);
+	if (IS_ERR(skb))
+		return PTR_ERR(skb);
+
+	mt76_connac_mcu_sta_ba_tlv(skb, params, enable, tx);
+
+	return mt76_mcu_skb_send_msg(&dev->mt76, skb,
+				     MCU_EXT_CMD(STA_REC_UPDATE), true);
+}
+
+static int
+mt6768_mcu_tx_ba(struct mt7615_dev *dev, struct ieee80211_ampdu_params *params,
+		 bool enable)
+{
+	return mt6768_mcu_sta_ba(dev, params, enable, true);
+}
+
+static int
+mt6768_mcu_rx_ba(struct mt7615_dev *dev, struct ieee80211_ampdu_params *params,
+		 bool enable)
+{
+	return mt6768_mcu_sta_ba(dev, params, enable, false);
+}
+
+static int
+mt6768_mcu_sta_decap(struct mt7615_dev *dev, struct ieee80211_vif *vif,
+		     struct ieee80211_sta *sta)
+{
+	/* the firmware has it switched on for every station */
+	return 0;
+}
+
+static int
+mt6768_mcu_add_sta(struct mt7615_phy *phy, struct ieee80211_vif *vif,
+		   struct ieee80211_sta *sta, bool enable)
+{
+	struct mt7615_vif *mvif = (struct mt7615_vif *)vif->drv_priv;
+	enum nl80211_band band = phy->mt76->chandef.chan->band;
+	struct mt76_dev *mdev = phy->mt76->dev;
+	struct mt6768_sta_remove_req remove = {
+		.bss_idx = mvif->mt76.idx,
+	};
+	struct mt6768_sta_req req = {
+		.type = MT6768_STA_TYPE_AP,
+		.bss_idx = mvif->mt76.idx,
+		.aid = cpu_to_le16(vif->cfg.aid),
+		.state = MT6768_STA_ASSOCIATED,
+		.bmc_wlan_idx = MT6768_STA_NO_BMC,
+		.rcpi = 110, /* -55 dBm, until the firmware has measured */
+		.rts_policy = MT6768_STA_RTS_LEGACY,
+		.tx_sgi = 1,
+		/* no tx_ampdu: mac80211 asks for the sessions, not the firmware */
+		.rx_ampdu = 1,
+		.tx_ba_size = 64,
+		.rx_ba_size = 64,
+	};
+	struct mt7615_sta *msta;
+
+	if (!sta) /* the firmware has no entry for broadcasts */
+		return 0;
+
+	msta = (struct mt7615_sta *)sta->drv_priv;
+	if (!enable) {
+		remove.idx = msta->wcid.idx;
+		return mt76_mcu_send_msg(mdev, MCU_CE_CMD(REMOVE_STA_RECORD),
+					 &remove, sizeof(remove), false);
+	}
+
+	req.idx = msta->wcid.idx;
+	req.wlan_idx = msta->wcid.idx;
+	req.qos = sta->wme;
+	memcpy(req.addr, sta->addr, ETH_ALEN);
+	mt6768_sta_fill(&req, &sta->deflink, band);
+
+	return mt76_mcu_send_msg(mdev, MCU_CE_CMD(UPDATE_STA_RECORD), &req,
+				 sizeof(req), false);
+}
+
+/*
+ * This firmware rejects WTBL_UPDATE and misreads a table inside of
+ * STA_REC_UPDATE. It writes the station table by itself.
+ */
+static const struct mt7615_mcu_ops mt6768_update_ops = {
+	.add_beacon_offload = mt7615_mcu_add_beacon_offload,
+	.set_pm_state = mt7615_mcu_ctrl_pm_state,
+	.add_dev_info = mt7615_mcu_add_dev,
+	.add_bss_info = mt7615_mcu_add_bss,
+	.add_tx_ba = mt6768_mcu_tx_ba,
+	.add_rx_ba = mt6768_mcu_rx_ba,
+	.sta_add = mt6768_mcu_add_sta,
+	.set_drv_ctrl = mt7615_mcu_drv_pmctrl,
+	.set_fw_ctrl = mt7615_mcu_fw_pmctrl,
+	.set_sta_decap_offload = mt6768_mcu_sta_decap,
+};
+
+static int
 mt7615_mcu_uni_ctrl_pm_state(struct mt7615_dev *dev, int band, int state)
 {
 	return 0;
@@ -1785,7 +1889,7 @@ static int mt6768_load_firmware(struct mt7615_dev *dev)
 	}
 
 	dev->fw_ver = MT7615_FIRMWARE_V2;
-	dev->mcu_ops = &sta_update_ops;
+	dev->mcu_ops = &mt6768_update_ops;
 
 	ret = mt6768_send_regions(dev, fw->data, fw->size);
 	if (ret)

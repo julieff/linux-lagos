@@ -248,14 +248,25 @@ void mtk_consys_hw_off(struct mtk_consys *cs)
 	consys_supplies_off(cs);
 }
 
+/*
+ * These registers lie inside the Wi-Fi block, and the Wi-Fi driver needs some
+ * of them too. It claims the block, so this only maps them.
+ */
 static void __iomem *consys_map(struct mtk_consys *cs, struct device_node *np,
 				const char *name)
 {
 	int index = of_property_match_string(np, "reg-names", name);
+	void __iomem *base;
+	struct resource res;
+	int ret;
 
 	if (index < 0)
 		return IOMEM_ERR_PTR(index);
-	return devm_of_iomap(cs->dev, np, index, NULL);
+	ret = of_address_to_resource(np, index, &res);
+	if (ret)
+		return IOMEM_ERR_PTR(ret);
+	base = devm_ioremap(cs->dev, res.start, resource_size(&res));
+	return base ?: IOMEM_ERR_PTR(-ENOMEM);
 }
 
 static int consys_map_registers(struct mtk_consys *cs)

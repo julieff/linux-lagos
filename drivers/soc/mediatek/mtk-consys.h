@@ -48,6 +48,8 @@ struct mtk_consys {
 	bool powered;
 	bool vcn28_on;
 	bool ready;			/* the firmware runs */
+	bool off_pending;		/* Wi-Fi may still use its registers */
+	wait_queue_head_t off_wait;
 	unsigned long funcs;		/* functions switched on */
 	unsigned int starts;
 

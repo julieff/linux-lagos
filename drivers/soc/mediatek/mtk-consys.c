@@ -546,7 +546,11 @@ static void consys_stop(struct mtk_consys *cs)
 	scoped_guard(mutex, &cs->link_lock)
 		consys_notify_failed(cs);
 	consys_close_link(cs);
-	mtk_consys_hw_off(cs);
+	/* Without power a register access would hang the system. */
+	if (cs->clients[MTK_CONSYS_WIFI].ops)
+		cs->off_pending = true;
+	else
+		mtk_consys_hw_off(cs);
 }
 
 static int consys_boot_firmware(struct mtk_consys *cs)
@@ -625,15 +629,38 @@ static int consys_client_on(struct mtk_consys *cs, enum mtk_consys_func func)
 	return 0;
 }
 
-int mtk_consys_func_on(struct mtk_consys *cs, enum mtk_consys_func func,
-		       const struct mtk_consys_ops *ops, void *priv)
+/*
+ * After a failure the chip can start again when the Wi-Fi driver has let go of
+ * it, too.
+ */
+static int consys_lock_for_start(struct mtk_consys *cs)
+{
+	unsigned long end = jiffies + 10 * HZ;
+
+	for (;;) {
+		mutex_lock(&cs->lock);
+		if (cs->ready && consys_link_failed(cs))
+			consys_stop(cs);
+		if (!cs->off_pending)
+			return 0;
+		mutex_unlock(&cs->lock);
+
+		if (time_after(jiffies, end))
+			return -EBUSY;
+		wait_event_timeout(cs->off_wait, !READ_ONCE(cs->off_pending),
+				   HZ);
+	}
+}
+
+static int consys_func_on_locked(struct mtk_consys *cs,
+				 enum mtk_consys_func func,
+				 const struct mtk_consys_ops *ops, void *priv)
 {
 	const struct mtk_consys_client *c = &cs->clients[func];
 	int ret;
 
-	guard(mutex)(&cs->lock);
-	if (cs->ready && consys_link_failed(cs))
-		consys_stop(cs);
+	lockdep_assert_held(&cs->lock);
+
 	if (cs->funcs & BIT(func))
 		return c->ops == ops && c->priv == priv ? 0 : -EBUSY;
 	if (!cs->ready) {
@@ -655,6 +682,19 @@ int mtk_consys_func_on(struct mtk_consys *cs, enum mtk_consys_func func,
 		consys_stop(cs);
 	return ret;
 }
+
+int mtk_consys_func_on(struct mtk_consys *cs, enum mtk_consys_func func,
+		       const struct mtk_consys_ops *ops, void *priv)
+{
+	int ret;
+
+	ret = consys_lock_for_start(cs);
+	if (ret)
+		return ret;
+	ret = consys_func_on_locked(cs, func, ops, priv);
+	mutex_unlock(&cs->lock);
+	return ret;
+}
 EXPORT_SYMBOL_GPL(mtk_consys_func_on);
 
 void mtk_consys_func_off(struct mtk_consys *cs, enum mtk_consys_func func)
@@ -663,6 +703,11 @@ void mtk_consys_func_off(struct mtk_consys *cs, enum mtk_consys_func func)
 
 	guard(mutex)(&cs->lock);
 	consys_set_client(cs, func, NULL, NULL);
+	if (func == MTK_CONSYS_WIFI && cs->off_pending) {
+		mtk_consys_hw_off(cs);
+		cs->off_pending = false;
+		wake_up_all(&cs->off_wait);
+	}
 	/* Off already if the chip failed in the meantime */
 	if (!(cs->funcs & BIT(func)))
 		return;
@@ -914,6 +959,7 @@ static int mtk_consys_probe(struct serdev_device *serdev)
 	ret = devm_mutex_init(dev, &cs->link_lock);
 	if (ret)
 		return ret;
+	init_waitqueue_head(&cs->off_wait);
 	init_completion(&cs->evt_done);
 	INIT_DELAYED_WORK(&cs->ack_work, consys_ack_work);
 	/* Runs only while the serial port is open */

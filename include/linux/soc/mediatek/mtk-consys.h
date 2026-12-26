@@ -21,7 +21,10 @@ enum mtk_consys_func {
  * optional. They may sleep but must not call back into the chip driver.
  */
 struct mtk_consys_ops {
-	/* The chip is gone, and the function with it. Switch it off, then on. */
+	/*
+	 * The chip is gone, and the function with it. Switch it off, then on.
+	 * Until Wi-Fi is switched off its registers can still be reached.
+	 */
 	void (*failed)(void *priv);
 	/* Bluetooth data. Packets may be split or joined. */
 	void (*bt_recv)(void *priv, const u8 *data, size_t len);

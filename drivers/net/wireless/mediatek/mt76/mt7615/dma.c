@@ -164,6 +164,32 @@ static void mt7622_dma_sched_init(struct mt7615_dev *dev)
 	mt76_wr(dev, reg + MT_DMASHDL_SCHED_SET1, 0xedcba987);
 }
 
+/*
+ * With far fewer pages than MT7663 (104 in all), sharing is better than fixed
+ * parts: one group may use every page, and all queues belong to it.
+ */
+static void mt6768_dma_sched_init(struct mt7615_dev *dev)
+{
+	int i;
+
+	mt76_rmw(dev, MT_DMA_SHDL(MT_DMASHDL_PKT_MAX_SIZE),
+		 MT_DMASHDL_PKT_MAX_SIZE_PLE | MT_DMASHDL_PKT_MAX_SIZE_PSE,
+		 FIELD_PREP(MT_DMASHDL_PKT_MAX_SIZE_PLE, 1) |
+		 FIELD_PREP(MT_DMASHDL_PKT_MAX_SIZE_PSE, 0x18));
+
+	/* disable refill control of groups 1 to 15 */
+	mt76_wr(dev, MT_DMA_SHDL(MT_DMASHDL_REFILL), GENMASK(31, 17));
+
+	mt76_wr(dev, MT_DMA_SHDL(MT_DMASHDL_GROUP_QUOTA(0)),
+		FIELD_PREP(MT_DMASHDL_GROUP_QUOTA_MIN, 3) |
+		FIELD_PREP(MT_DMASHDL_GROUP_QUOTA_MAX, 0xfff));
+	for (i = 1; i < 15; i++)
+		mt76_wr(dev, MT_DMA_SHDL(MT_DMASHDL_GROUP_QUOTA(i)), 0);
+
+	for (i = 0; i < 4; i++)
+		mt76_wr(dev, MT_DMA_SHDL(MT_DMASHDL_Q_MAP(i)), 0);
+}
+
 static void mt7663_dma_sched_init(struct mt7615_dev *dev)
 {
 	int i;
@@ -211,11 +237,17 @@ void mt7615_dma_start(struct mt7615_dev *dev)
 		mt7622_dma_sched_init(dev);
 
 	if (is_mt7663(&dev->mt76)) {
-		mt7663_dma_sched_init(dev);
+		if (is_mt6768(dev))
+			mt6768_dma_sched_init(dev);
+		else
+			mt7663_dma_sched_init(dev);
 
 		mt76_wr(dev, MT_MCU2HOST_INT_ENABLE, MT7663_MCU_CMD_ERROR_MASK);
 	}
 
+	if (is_mt6768(dev))
+		mt76_set(dev, MT_PDMA_APSRC_ACK,
+			 MT_PDMA_APSRC_ACK_LOCK_SLPPROT);
 }
 
 int mt7615_dma_init(struct mt7615_dev *dev)

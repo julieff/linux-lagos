@@ -43,7 +43,7 @@ static int mt7615_init_hardware(struct mt7615_dev *dev)
 	if (ret < 0)
 		return ret;
 
-	if (is_mt7663(&dev->mt76)) {
+	if (is_mt7663(&dev->mt76) && !is_mt6768(dev)) {
 		/* Reset RGU */
 		mt76_clear(dev, MT_MCU_CIRQ_IRQ_SEL(4), BIT(1));
 		mt76_set(dev, MT_MCU_CIRQ_IRQ_SEL(4), BIT(1));
@@ -91,7 +91,7 @@ int mt7615_register_device(struct mt7615_dev *dev)
 	INIT_WORK(&dev->reset_work, mt7615_mac_reset_work);
 
 	/* init led callbacks */
-	if (IS_ENABLED(CONFIG_MT76_LEDS)) {
+	if (IS_ENABLED(CONFIG_MT76_LEDS) && !is_mt6768(dev)) {
 		dev->mphy.leds.cdev.brightness_set = mt7615_led_set_brightness;
 		dev->mphy.leds.cdev.blink_set = mt7615_led_set_blink;
 	}

@@ -164,7 +164,8 @@ static u32 mt7615_rmw(struct mt76_dev *mdev, u32 offset, u32 mask, u32 val)
 }
 
 int mt7615_mmio_probe(struct device *pdev, void __iomem *mem_base,
-		      int irq, const u32 *map)
+		      int irq, const u32 *map,
+		      const struct mt7615_consys *consys)
 {
 	static const struct mt76_driver_ops drv_ops = {
 		/* txwi_size = txd size + txp size */
@@ -203,9 +204,12 @@ int mt7615_mmio_probe(struct device *pdev, void __iomem *mem_base,
 	tasklet_setup(&mdev->irq_tasklet, mt7615_irq_tasklet);
 
 	dev->reg_map = map;
+	dev->consys = consys;
 	dev->ops = ops;
 	mdev->rev = (mt76_rr(dev, MT_HW_CHIPID) << 16) |
 		    (mt76_rr(dev, MT_HW_REV) & 0xff);
+	if (is_mt6768(dev)) /* the register has the number of an older chip */
+		mdev->rev = 0x7663 << 16;
 	dev_dbg(mdev->dev, "ASIC revision: %04x\n", mdev->rev);
 
 	dev->bus_ops = dev->mt76.bus;
@@ -228,7 +232,9 @@ int mt7615_mmio_probe(struct device *pdev, void __iomem *mem_base,
 	if (ret)
 		goto err_free_dev;
 
-	if (is_mt7663(mdev))
+	if (is_mt6768(dev))
+		mt76_wr(dev, MT_CONN_HIF_ON_IRQ_ENA, 1);
+	else if (is_mt7663(mdev))
 		mt76_wr(dev, MT_PCIE_IRQ_ENABLE, 1);
 
 	ret = mt7615_register_device(dev);

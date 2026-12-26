@@ -70,6 +70,8 @@ mt7615_phy_init(struct mt7615_dev *dev)
 {
 	/* disable rf low power beacon mode */
 	mt76_set(dev, MT_WF_PHY_WF2_RFCTRL0(0), MT_WF_PHY_WF2_RFCTRL0_LPBCN_EN);
+	if (is_mt6768(dev)) /* one chain */
+		return;
 	mt76_set(dev, MT_WF_PHY_WF2_RFCTRL0(1), MT_WF_PHY_WF2_RFCTRL0_LPBCN_EN);
 }
 
@@ -161,7 +163,8 @@ mt7615_mac_init(struct mt7615_dev *dev)
 		FIELD_PREP(MT_AGG_ARCR_RATE_DOWN_RATIO, 1) |
 		FIELD_PREP(MT_AGG_ARCR_RATE_UP_EXTRA_TH, 4));
 
-	for (i = 0; i < MT7615_WTBL_SIZE; i++)
+	for (i = 0; i < (is_mt6768(dev) ? mt7615_wtbl_size(dev) :
+			 MT7615_WTBL_SIZE); i++)
 		mt7615_mac_wtbl_update(dev, i,
 				       MT_WTBL_UPDATE_ADM_COUNT_CLEAR);
 
@@ -277,6 +280,20 @@ void mt7615_init_txpower(struct mt7615_dev *dev,
 	enum nl80211_band band = sband->band;
 	struct mt76_power_limits limits;
 	u8 rate_val;
+
+	/*
+	 * There is no calibration to read here. The firmware has its own and
+	 * stays below the limit it is given.
+	 */
+	if (is_mt6768(dev)) {
+		for (i = 0; i < sband->n_channels; i++) {
+			struct ieee80211_channel *chan = &sband->channels[i];
+
+			chan->max_power = chan->max_reg_power;
+			chan->orig_mpwr = chan->max_reg_power;
+		}
+		return;
+	}
 
 	delta_idx = mt7615_eeprom_get_power_delta_index(dev, band);
 	rate_val = eep[delta_idx];
@@ -435,7 +452,8 @@ mt7615_cap_dbdc_enable(struct mt7615_dev *dev)
 static void
 mt7615_cap_dbdc_disable(struct mt7615_dev *dev)
 {
-	dev->mphy.sband_5g.sband.vht_cap.cap |=
+	if (!is_mt6768(dev)) /* 80 MHz at most */
+		dev->mphy.sband_5g.sband.vht_cap.cap |=
 			IEEE80211_VHT_CAP_SHORT_GI_160 |
 			IEEE80211_VHT_CAP_SUPP_CHAN_WIDTH_160_80PLUS80MHZ;
 	dev->mphy.antenna_mask = dev->chainmask;
@@ -448,6 +466,9 @@ mt7615_cap_dbdc_disable(struct mt7615_dev *dev)
 u32 mt7615_reg_map(struct mt7615_dev *dev, u32 addr)
 {
 	u32 base, offset;
+
+	if (is_mt6768(dev) && addr - MT_WF_PHY_BASE < MT_WF_PHY_SIZE)
+		return addr - MT_WF_PHY_BASE + MT6768_WF_PHY_BASE;
 
 	if (is_mt7663(&dev->mt76)) {
 		base = addr & MT7663_MCU_PCIE_REMAP_2_BASE;

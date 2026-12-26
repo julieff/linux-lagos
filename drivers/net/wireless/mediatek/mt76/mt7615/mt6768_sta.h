@@ -14,6 +14,10 @@
 #define MT6768_STA_ASSOCIATED	2
 #define MT6768_STA_NO_BMC	0xff
 #define MT6768_STA_RTS_LEGACY	3
+#define MT6768_STA_TX_COUNT	30
+#define MT6768_AUTH_WPA2_PSK	7
+#define MT6768_CIPHER_CCMP	6
+#define MT6768_STA_NONE		0xfe
 
 #define MT6768_PHY_CCK		BIT(0)
 #define MT6768_PHY_ERP		BIT(1)
@@ -84,6 +88,108 @@ struct mt6768_sta_remove_req {
 	u8 rsv;
 } __packed;
 
+/* Our side of a network: must come before the other two */
+struct mt6768_dev_req {
+	u8 bss_idx;
+	u8 active;
+	u8 type;		/* 0: station */
+	u8 omac_idx;
+	u8 addr[ETH_ALEN];
+	u8 bmc_wlan_idx;
+	u8 rsv;
+} __packed;
+
+/* What the firmware's rate control needs to know about the network */
+struct mt6768_bss_req {
+	u8 idx;
+	u8 disconnected;
+	u8 op_mode;		/* 0: station */
+	u8 ssid_len;
+	u8 ssid[32];
+	u8 bssid[ETH_ALEN];
+	u8 qos;
+	u8 ver;
+	__le16 rates;
+	__le16 basic_rates;
+	u8 sta_idx;
+	u8 rsv1;
+	__le16 fixed_rate_code;
+	u8 non_ht_phy;
+	u8 auth_mode;
+	u8 cipher;
+	u8 phy_types;
+	u8 wapi;
+	u8 ap_mode;
+	u8 bmc_wlan_idx;
+	u8 hidden_ssid;
+	u8 rsv2[4];
+	__le32 private;
+	struct {
+		u8 bss_idx;
+		u8 band;
+		u8 primary;
+		u8 sco;
+		u8 erp_protect;
+		u8 ht_protect;
+		u8 gf_mode;
+		u8 rifs_mode;
+		__le16 ht_op3;
+		__le16 ht_op2;
+		u8 ht_op1;
+		u8 short_preamble;
+		u8 short_slot;
+		u8 vht_width;
+		u8 vht_center1;
+		u8 vht_center2;
+		__le16 vht_basic_mcs;
+		u8 tx_nss;
+		u8 rx_nss;
+	} __packed chan;
+	u8 dbdc_band;
+	u8 wmm_set;
+	u8 dbdc_action;
+	u8 nss;
+	u8 rsv3[26];
+} __packed;
+
+static inline void mt6768_bss_fill(struct mt6768_bss_req *req,
+				   const struct cfg80211_chan_def *chandef,
+				   const struct mt6768_sta_req *sta, u8 nss)
+{
+	int freq40;
+
+	req->qos = sta->qos;
+	req->rates = sta->rates;
+	req->basic_rates = sta->basic_rates;
+	req->sta_idx = sta->idx;
+	req->phy_types = sta->phy_types;
+	req->nss = nss;
+
+	if (sta->phy_types & MT6768_PHY_OFDM)
+		req->non_ht_phy = ilog2(MT6768_PHY_OFDM);
+	else if (sta->phy_types & MT6768_PHY_ERP)
+		req->non_ht_phy = ilog2(MT6768_PHY_ERP);
+
+	req->chan.band = chandef->chan->band == NL80211_BAND_2GHZ ? 1 : 2;
+	req->chan.primary = chandef->chan->hw_value;
+	req->chan.tx_nss = nss;
+	req->chan.rx_nss = nss;
+
+	/* like in the HT operation element: 1 is above, 3 below */
+	if (cfg80211_chandef_get_width(chandef) >= 40) {
+		freq40 = cfg80211_chandef_primary(chandef,
+						  NL80211_CHAN_WIDTH_40, NULL);
+		req->chan.sco = freq40 > chandef->chan->center_freq ? 1 : 3;
+		req->chan.ht_op1 = req->chan.sco | BIT(2);
+	}
+
+	if (chandef->width == NL80211_CHAN_WIDTH_80) {
+		req->chan.vht_width = 1;
+		req->chan.vht_center1 =
+			ieee80211_frequency_to_channel(chandef->center_freq1);
+	}
+}
+
 /* The rates and capabilities of a peer */
 static inline void mt6768_sta_fill(struct mt6768_sta_req *req,
 				   const struct ieee80211_link_sta *peer,
@@ -127,7 +233,30 @@ static inline void mt6768_sta_fill(struct mt6768_sta_req *req,
 		req->phy_types |= MT6768_PHY_VHT;
 		req->vht_cap = cpu_to_le32(vht->cap & ~IEEE80211_VHT_CAP_RXLDPC);
 		req->vht_mcs = vht->vht_mcs;
+		/* like in an operating mode notification */
+		req->vht_opmode = min_t(int, peer->bandwidth,
+					IEEE80211_STA_RX_BW_80) |
+				  (peer->rx_nss - 1) << 4;
 	}
+}
+
+/*
+ * Word 4 of a station's table entry: three bits of window size for each TID,
+ * then one bit each that allows aggregates.
+ */
+static inline u32 mt6768_wtbl_tx_ba(u32 w4, u8 tid, u16 size, bool enable)
+{
+	static const u8 sizes[] = { 4, 8, 12, 24, 36, 48, 54, 64 };
+	int i = ARRAY_SIZE(sizes) - 1;
+
+	w4 &= ~(BIT(24 + tid) | GENMASK(2, 0) << (3 * tid));
+
+	while (i >= 0 && sizes[i] > size)
+		i--;
+	if (!enable || i < 0)
+		return w4;
+
+	return w4 | BIT(24 + tid) | i << (3 * tid);
 }
 
 #endif

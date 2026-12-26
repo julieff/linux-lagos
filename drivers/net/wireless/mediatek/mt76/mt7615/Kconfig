@@ -46,7 +46,7 @@ config MT6768_WMAC
 
 config MT6768_WMAC_KUNIT_TEST
 	tristate "KUnit tests for MediaTek MT6768 Wi-Fi" if !KUNIT_ALL_TESTS
-	depends on KUNIT
+	depends on KUNIT && CFG80211
 	default KUNIT_ALL_TESTS
 	help
 	  Tests of the firmware file parser, the power limits and the station

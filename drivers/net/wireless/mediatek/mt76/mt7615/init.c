@@ -178,7 +178,9 @@ mt7615_mac_init(struct mt7615_dev *dev)
 	/* disable TDLS filtering */
 	mt76_clear(dev, MT_WF_PFCR, MT_WF_PFCR_TDLS_EN);
 	mt76_set(dev, MT_WF_MIB_SCR0, MT_MIB_SCR0_AGG_CNT_RANGE_EN);
-	if (is_mt7663(&dev->mt76)) {
+	if (is_mt6768(dev)) {
+		/* the firmware has set the limits of aggregates already */
+	} else if (is_mt7663(&dev->mt76)) {
 		mt76_wr(dev, MT_WF_AGG(0x160), 0x5c341c02);
 		mt76_wr(dev, MT_WF_AGG(0x164), 0x70708040);
 	} else {
@@ -464,6 +466,9 @@ mt7615_init_wiphy(struct ieee80211_hw *hw)
 			IEEE80211_HT_CAP_LDPC_CODING;
 		phy->mt76->sband_5g.sband.ht_cap.cap |=
 			IEEE80211_HT_CAP_LDPC_CODING;
+	} else {
+		/* the firmware chooses the rates */
+		ieee80211_hw_set(hw, HAS_RATE_CONTROL);
 	}
 	phy->mt76->sband_5g.sband.vht_cap.cap |=
 			IEEE80211_VHT_CAP_MAX_A_MPDU_LENGTH_EXPONENT_MASK;

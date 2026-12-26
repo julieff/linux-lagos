@@ -90,3 +90,18 @@ config MTK_SOCINFO
 	  manufacturer name, marketing name and soc name.
 
 endmenu
+
+# Outside the menu: the framing has no hardware in it and is tested on any
+# architecture.
+config MTK_CONSYS_STP
+	bool
+	select CRC16
+
+config MTK_CONSYS_KUNIT_TEST
+	bool "KUnit tests for MediaTek connectivity framing" if !KUNIT_ALL_TESTS
+	depends on KUNIT=y
+	select MTK_CONSYS_STP
+	default KUNIT_ALL_TESTS
+	help
+	  Unit tests for the STP framing used on the serial link to MediaTek's
+	  built-in connectivity chips. If unsure, say N.

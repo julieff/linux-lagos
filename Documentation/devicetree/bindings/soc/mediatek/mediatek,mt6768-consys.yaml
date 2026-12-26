@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/soc/mediatek/mediatek,mt6768-consys.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: MediaTek MT6768 connectivity subsystem control registers
+
+maintainers:
+  - julieff <julieff@users.noreply.github.com>
+
+description:
+  Registers with which the host starts the processor of the connectivity
+  subsystem. They lie inside the register block of the subsystem's Wi-Fi part.
+
+properties:
+  compatible:
+    const: mediatek,mt6768-consys
+
+  reg:
+    items:
+      - description: Processor state
+      - description: Subsystem version
+      - description: Analog front end clocks
+      - description: Always-on clock and start-up control
+
+  reg-names:
+    items:
+      - const: mcu
+      - const: misc-off
+      - const: afe
+      - const: misc-on
+
+required:
+  - compatible
+  - reg
+  - reg-names
+
+additionalProperties: false
+
+examples:
+  - |
+    consys@18002000 {
+        compatible = "mediatek,mt6768-consys";
+        reg = <0x18002000 0x1000>,
+              <0x180b1000 0x1000>,
+              <0x180b3000 0x1000>,
+              <0x180c1000 0x1000>;
+        reg-names = "mcu", "misc-off", "afe", "misc-on";
+    };

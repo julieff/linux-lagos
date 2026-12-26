@@ -138,6 +138,7 @@ int mt7615_wait_pdma_busy(struct mt7615_dev *dev)
 
 	return 0;
 }
+EXPORT_SYMBOL_GPL(mt7615_wait_pdma_busy);
 
 static void mt7622_dma_sched_init(struct mt7615_dev *dev)
 {

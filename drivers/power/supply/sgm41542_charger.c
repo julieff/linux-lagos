@@ -987,6 +987,11 @@ static const u32 sgm4154x_chg_otg_cur_ua[] = {
 	1200000, 2000000,
 };
 
+/* The same bit selects lower limits on the SGM41512. */
+static const u32 sgm41512_chg_otg_cur_ua[] = {
+	500000, 1200000,
+};
+
 static const struct regulator_ops sgm4154x_vbus_ops = {
 	.list_voltage = regulator_list_voltage_linear,
 	.enable = regulator_enable_regmap,
@@ -1018,6 +1023,26 @@ static const struct regulator_desc sgm4154x_otg_rdesc = {
 	.csel_mask = SGM4154X_BOOST_LIM,
 };
 
+static const struct regulator_desc sgm41512_otg_rdesc = {
+	.of_match = "otg-vbus",
+	.name = "otg-vbus",
+	.regulators_node = of_match_ptr("regulators"),
+	.ops = &sgm4154x_vbus_ops,
+	.owner = THIS_MODULE,
+	.type = REGULATOR_VOLTAGE,
+	.min_uV = 4850000,
+	.uV_step = 150000,
+	.n_voltages = 4,
+	.vsel_reg = SGM4154X_CHRG_CTRL_6,
+	.vsel_mask = SGM4154X_BOOSTV,
+	.enable_reg = SGM4154X_CHRG_CTRL_1,
+	.enable_mask = SGM4154X_OTG_EN,
+	.curr_table = sgm41512_chg_otg_cur_ua,
+	.n_current_limits = ARRAY_SIZE(sgm41512_chg_otg_cur_ua),
+	.csel_reg = SGM4154X_CHRG_CTRL_2,
+	.csel_mask = SGM4154X_BOOST_LIM,
+};
+
 static int sgm4154x_vbus_regulator_register(struct sgm4154x_device *sgm)
 {
 	struct regulator_config config = {
@@ -1027,7 +1052,8 @@ static int sgm4154x_vbus_regulator_register(struct sgm4154x_device *sgm)
 	};
 
 	sgm->otg_rdev = devm_regulator_register(sgm->dev,
-						&sgm4154x_otg_rdesc,
+						sgm->sgm41512 ? &sgm41512_otg_rdesc :
+								&sgm4154x_otg_rdesc,
 						&config);
 
 	return PTR_ERR_OR_ZERO(sgm->otg_rdev);

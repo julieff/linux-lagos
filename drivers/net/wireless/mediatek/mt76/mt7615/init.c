@@ -453,8 +453,12 @@ mt7615_init_wiphy(struct ieee80211_hw *hw)
 	else
 		hw->max_tx_fragments = MT_HW_TXP_MAX_BUF_NUM;
 
-	phy->mt76->sband_2g.sband.ht_cap.cap |= IEEE80211_HT_CAP_LDPC_CODING;
-	phy->mt76->sband_5g.sband.ht_cap.cap |= IEEE80211_HT_CAP_LDPC_CODING;
+	if (!is_mt6768(phy->dev)) {
+		phy->mt76->sband_2g.sband.ht_cap.cap |=
+			IEEE80211_HT_CAP_LDPC_CODING;
+		phy->mt76->sband_5g.sband.ht_cap.cap |=
+			IEEE80211_HT_CAP_LDPC_CODING;
+	}
 	phy->mt76->sband_5g.sband.vht_cap.cap |=
 			IEEE80211_VHT_CAP_MAX_A_MPDU_LENGTH_EXPONENT_MASK;
 }
@@ -666,6 +670,19 @@ void mt7615_unregister_ext_phy(struct mt7615_dev *dev)
 }
 EXPORT_SYMBOL_GPL(mt7615_unregister_ext_phy);
 
+/*
+ * Frames with LDPC get lost in both directions. mac80211 takes a copy of the
+ * capabilities when it registers, so this must happen before.
+ */
+static int mt6768_init_wiphy(struct mt76_dev *mdev)
+{
+	struct ieee80211_sta_vht_cap *vht = &mdev->phy.sband_5g.sband.vht_cap;
+
+	vht->cap &= ~IEEE80211_VHT_CAP_RXLDPC;
+
+	return 0;
+}
+
 void mt7615_init_device(struct mt7615_dev *dev)
 {
 	struct ieee80211_hw *hw = mt76_hw(dev);
@@ -693,6 +710,8 @@ void mt7615_init_device(struct mt7615_dev *dev)
 	timer_setup(&dev->phy.roc_timer, mt7615_roc_timer, 0);
 
 	mt7615_init_wiphy(hw);
+	if (is_mt6768(dev))
+		dev->mt76.init_wiphy = mt6768_init_wiphy;
 	dev->pm.idle_timeout = MT7615_PM_TIMEOUT;
 	dev->pm.stats.last_wake_event = jiffies;
 	dev->pm.stats.last_doze_event = jiffies;

@@ -74,6 +74,9 @@ enum mt7615_reg_base {
 #define MT_PDMA_AXI_SLPPROT_ENABLE	BIT(0)
 #define MT_PDMA_AXI_SLPPROT_RDY		BIT(16)
 
+#define MT_PDMA_APSRC_ACK		MT_HIF(0x160)
+#define MT_PDMA_APSRC_ACK_LOCK_SLPPROT	BIT(4)
+
 #define MT_PDMA_BUSY_STATUS		MT_HIF(0x168)
 #define MT_PDMA_TX_IDX_BUSY		BIT(2)
 #define MT_PDMA_BUSY_IDX		BIT(31)
@@ -161,6 +164,7 @@ enum mt7615_reg_base {
 
 #define MT_CSR(ofs)			((dev)->reg_map[MT_CSR_BASE] + (ofs))
 #define MT_CONN_HIF_ON_LPCTL		MT_CSR(0x000)
+#define MT_CONN_HIF_ON_IRQ_ENA		MT_CSR(0x008)
 
 #define MT_PLE(ofs)			((dev)->reg_map[MT_PLE_BASE] + (ofs))
 
@@ -193,6 +197,8 @@ enum mt7615_reg_base {
 
 #define MT_WF_PHY_BASE			0x82070000
 #define MT_WF_PHY(ofs)			(MT_WF_PHY_BASE + (ofs))
+#define MT_WF_PHY_SIZE			0x10000
+#define MT6768_WF_PHY_BASE		0x10000
 
 #define MT_WF_PHY_WF2_RFCTRL0(n)	MT_WF_PHY(0x1900 + (n) * 0x400)
 #define MT_WF_PHY_WF2_RFCTRL0_LPBCN_EN	BIT(9)

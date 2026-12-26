@@ -49,6 +49,8 @@
 #define MT7663_OFFLOAD_ROM_PATCH	"mediatek/mt7663pr2h.bin"
 #define MT7663_OFFLOAD_FIRMWARE_N9	"mediatek/mt7663_n9_v3.bin"
 #define MT7663_ROM_PATCH		"mediatek/mt7663pr2h_rebb.bin"
+#define MT6768_FIRMWARE			"mediatek/mt6768/WIFI_RAM_CODE_soc1_0_1a_1.bin"
+
 #define MT7663_FIRMWARE_N9		"mediatek/mt7663_n9_rebb.bin"
 
 #define MT7615_EEPROM_SIZE		1024
@@ -239,6 +241,12 @@ struct mt7615_mcu_ops {
 				     struct ieee80211_sta *sta);
 };
 
+/* MT6768: the memory that the host shares with the chip */
+struct mt7615_consys {
+	void __iomem *mem;
+	size_t size;
+};
+
 struct mt7615_dev {
 	union { /* must be first */
 		struct mt76_dev mt76;
@@ -255,6 +263,7 @@ struct mt7615_dev {
 	const struct mt7615_mcu_ops *mcu_ops;
 	struct regmap *infracfg;
 	const u32 *reg_map;
+	const struct mt7615_consys *consys;
 
 	struct work_struct mcu_work;
 
@@ -360,7 +369,8 @@ extern const struct mt76_testmode_ops mt7615_testmode_ops;
 
 int mt7615_thermal_init(struct mt7615_dev *dev);
 int mt7615_mmio_probe(struct device *pdev, void __iomem *mem_base,
-		      int irq, const u32 *map);
+		      int irq, const u32 *map,
+		      const struct mt7615_consys *consys);
 u32 mt7615_reg_map(struct mt7615_dev *dev, u32 addr);
 
 u32 mt7615_reg_map(struct mt7615_dev *dev, u32 addr);
@@ -403,9 +413,20 @@ static inline bool mt7615_firmware_offload(struct mt7615_dev *dev)
 	return dev->fw_ver > MT7615_FIRMWARE_V2;
 }
 
+/*
+ * The Wi-Fi built into MT6768. It works like MT7663 and is treated as one,
+ * apart from how it is started and what it leaves out.
+ */
+static inline bool is_mt6768(struct mt7615_dev *dev)
+{
+	return dev->consys;
+}
+
 static inline u16 mt7615_wtbl_size(struct mt7615_dev *dev)
 {
-	if (is_mt7663(&dev->mt76) && mt7615_firmware_offload(dev))
+	if (is_mt6768(dev))
+		return MT7663_WTBL_SIZE;
+	else if (is_mt7663(&dev->mt76) && mt7615_firmware_offload(dev))
 		return MT7663_WTBL_SIZE;
 	else
 		return MT7615_WTBL_SIZE;

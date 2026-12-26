@@ -10,6 +10,7 @@
 #include "mcu.h"
 #include "mac.h"
 #include "eeprom.h"
+#include "mt6768_fw.h"
 
 static bool prefer_offload_fw = true;
 module_param(prefer_offload_fw, bool, 0644);
@@ -54,6 +55,12 @@ struct mt7663_fw_buf {
 #define MT7622_PATCH_ADDRESS		0x9c000
 #define MT7663_PATCH_ADDRESS		0xdc000
 
+/*
+ * Initialized, and running. The first is set as soon as the Wi-Fi function is
+ * on, before there is any firmware.
+ */
+#define MT6768_FW_READY			GENMASK(2, 1)
+
 #define N9_REGION_NUM			2
 #define CR4_REGION_NUM			1
 
@@ -70,7 +77,7 @@ void mt7615_mcu_fill_msg(struct mt7615_dev *dev, struct sk_buff *skb,
 	u32 val;
 
 	/* TODO: make dynamic based on msg type */
-	dev->mt76.mcu.timeout = 20 * HZ;
+	dev->mt76.mcu.timeout = is_mt6768(dev) ? 3 * HZ : 20 * HZ;
 
 	seq = ++dev->mt76.mcu.msg_seq & 0xf;
 	if (!seq)
@@ -262,7 +269,9 @@ static int mt7615_mcu_drv_pmctrl(struct mt7615_dev *dev)
 
 	if (is_mt7663(mdev)) {
 		/* Clear firmware own via N9 eint */
-		mt76_wr(dev, MT_PCIE_DOORBELL_PUSH, MT_CFG_LPCR_HOST_DRV_OWN);
+		if (!is_mt6768(dev))
+			mt76_wr(dev, MT_PCIE_DOORBELL_PUSH,
+				MT_CFG_LPCR_HOST_DRV_OWN);
 		mt76_poll(dev, MT_CONN_ON_MISC, MT_CFG_LPCR_HOST_FW_OWN, 0, 3000);
 
 		addr = MT_CONN_HIF_ON_LPCTL;
@@ -747,6 +756,10 @@ out:
 static int
 mt7615_mcu_ctrl_pm_state(struct mt7615_dev *dev, int band, int state)
 {
+	/* This firmware does not know the command, and never answers it */
+	if (is_mt6768(dev))
+		return 0;
+
 	return mt76_connac_mcu_set_pm(&dev->mt76, band, state);
 }
 
@@ -1664,6 +1677,104 @@ mt7663_load_rom_patch(struct mt7615_dev *dev, const char **n9_firmware)
 	return 0;
 }
 
+static int mt6768_send_regions(struct mt7615_dev *dev, const u8 *data,
+			       size_t size)
+{
+	struct mt6768_fw_region region[MT6768_FW_MAX_REGIONS];
+	struct mt76_dev *mdev = &dev->mt76;
+	u32 start = 0, option = 0;
+	int i, n, ret;
+
+	n = mt6768_fw_parse(data, size, dev->consys->size, region,
+			    ARRAY_SIZE(region));
+	if (n < 0) {
+		dev_err(mdev->dev, "Invalid firmware\n");
+		return n;
+	}
+
+	for (i = 0; i < n; i++) {
+		const struct mt6768_fw_region *r = &region[i];
+		u32 mode;
+
+		if (r->shared) {
+			memcpy_toio(dev->consys->mem + r->addr, r->data,
+				    r->len);
+			continue;
+		}
+
+		mode = mt76_connac_mcu_gen_dl_mode(mdev, r->flags, false);
+		ret = mt76_connac_mcu_init_download(mdev, r->addr, r->len,
+						    mode);
+		if (ret) {
+			dev_err(mdev->dev, "Download request failed\n");
+			return ret;
+		}
+
+		ret = mt76_mcu_send_firmware(mdev, MCU_CMD(FW_SCATTER),
+					     r->data, r->len);
+		if (ret) {
+			dev_err(mdev->dev, "Failed to send firmware\n");
+			return ret;
+		}
+
+		if (r->flags & FW_FEATURE_OVERRIDE_ADDR) {
+			start = r->addr;
+			option = FW_START_OVERRIDE;
+		}
+	}
+
+	/*
+	 * Without FW_START_DLYCAL: that makes the firmware wait for calibration
+	 * data from the host, and there is none.
+	 */
+	ret = mt76_connac_mcu_start_firmware(mdev, start, option);
+	if (ret)
+		dev_err(mdev->dev, "Failed to start firmware\n");
+	return ret;
+}
+
+static int mt6768_load_firmware(struct mt7615_dev *dev)
+{
+	const struct mt76_connac2_fw_trailer *hdr;
+	struct mt76_dev *mdev = &dev->mt76;
+	const struct firmware *fw;
+	int ret;
+
+	if (mt76_rr(dev, MT_CONN_ON_MISC) & MT_TOP_MISC2_FW_N9_RDY) {
+		dev_err(mdev->dev, "Firmware is already running\n");
+		return -EIO;
+	}
+
+	ret = request_firmware(&fw, MT6768_FIRMWARE, mdev->dev);
+	if (ret) {
+		dev_err(mdev->dev, "No firmware, Wi-Fi stays off\n");
+		return ret;
+	}
+
+	dev->fw_ver = MT7615_FIRMWARE_V2;
+	dev->mcu_ops = &sta_update_ops;
+
+	ret = mt6768_send_regions(dev, fw->data, fw->size);
+	if (ret)
+		goto out;
+
+	if (!mt76_poll_msec(dev, MT_CONN_ON_MISC, MT6768_FW_READY,
+			    MT6768_FW_READY, 1500)) {
+		dev_err(mdev->dev, "Timeout for initializing firmware\n");
+		ret = -EIO;
+		goto out;
+	}
+
+	hdr = (const void *)(fw->data + fw->size - sizeof(*hdr));
+	snprintf(mdev->hw->wiphy->fw_version,
+		 sizeof(mdev->hw->wiphy->fw_version),
+		 "%.10s-%.15s", hdr->fw_ver, hdr->build_date);
+out:
+	release_firmware(fw);
+
+	return ret;
+}
+
 int __mt7663_load_firmware(struct mt7615_dev *dev)
 {
 	const char *n9_firmware;
@@ -1708,7 +1819,8 @@ static int mt7663_load_firmware(struct mt7615_dev *dev)
 
 	mt76_set(dev, MT_WPDMA_GLO_CFG, MT_WPDMA_GLO_CFG_BYPASS_TX_SCH);
 
-	ret = __mt7663_load_firmware(dev);
+	ret = is_mt6768(dev) ? mt6768_load_firmware(dev) :
+			       __mt7663_load_firmware(dev);
 	if (ret)
 		return ret;
 
@@ -1762,7 +1874,14 @@ EXPORT_SYMBOL_GPL(mt7615_mcu_init);
 
 void mt7615_mcu_exit(struct mt7615_dev *dev)
 {
-	mt7615_mcu_restart(&dev->mt76);
+	if (is_mt6768(dev)) {
+		mt76_connac_mcu_restart(&dev->mt76);
+		if (!mt76_poll_msec(dev, MT_CONN_ON_MISC,
+				    MT_TOP_MISC2_FW_N9_RDY, 0, 1000))
+			dev_warn(dev->mt76.dev, "Firmware did not stop\n");
+	} else {
+		mt7615_mcu_restart(&dev->mt76);
+	}
 	mt7615_mcu_set_fw_ctrl(dev);
 	skb_queue_purge(&dev->mt76.mcu.res_q);
 }
@@ -1780,6 +1899,10 @@ int mt7615_mcu_set_eeprom(struct mt7615_dev *dev)
 	u8 *eep = (u8 *)dev->mt76.eeprom.data;
 	struct sk_buff *skb;
 	int eep_len, offset;
+
+	/* The firmware reads the fuses itself */
+	if (is_mt6768(dev))
+		return 0;
 
 	switch (mt76_chip(&dev->mt76)) {
 	case 0x7622:

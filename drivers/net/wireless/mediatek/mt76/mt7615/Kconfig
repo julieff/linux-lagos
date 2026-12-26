@@ -33,6 +33,17 @@ config MT7622_WMAC
 	  which has the same feature set as a MT7615, but limited to
 	  2.4 GHz only.
 
+config MT6768_WMAC
+	tristate "MediaTek MT6768 (SoC) Wi-Fi support"
+	select MT7615_MMIO_COMMON
+	depends on MAC80211
+	depends on MTK_CONSYS
+	help
+	  This adds support for the Wi-Fi built into MT6768 SoCs (Helio G80,
+	  G85 and others), 802.11ac with one antenna on 2.4 and 5 GHz.
+
+	  To compile this driver as a module, choose M here.
+
 config MT6768_WMAC_KUNIT_TEST
 	tristate "KUnit tests for MediaTek MT6768 Wi-Fi" if !KUNIT_ALL_TESTS
 	depends on KUNIT

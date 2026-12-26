@@ -1780,6 +1780,9 @@
 			clock-names = "main";
 			reg-shift = <2>;
 			reg-io-width = <4>;
+			fifo-size = <16>;
+			/* It asks for data as soon as 10 bytes are left. */
+			tx-threshold = <10>;
 			status = "disabled";
 
 			connectivity: mcu {

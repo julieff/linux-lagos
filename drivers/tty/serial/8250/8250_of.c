@@ -63,6 +63,20 @@ static int npcm_setup(struct uart_port *port)
 	return 0;
 }
 
+/* MediaTek BTIF wakeup register */
+#define UART_BTIF_WAK          25
+#define UART_BTIF_WAK_IDLE     BIT(0)  /* Low wakes the chip on the link */
+
+static void btif_set_mctrl(struct uart_port *port, unsigned int mctrl)
+{
+	/*
+	 * The port has no modem control lines, but one that wakes the processor
+	 * on the other end. RTS is the closest match for it.
+	 */
+	serial_port_out(port, UART_BTIF_WAK,
+			mctrl & TIOCM_RTS ? 0 : UART_BTIF_WAK_IDLE);
+}
+
 static inline struct of_serial_info *clk_nb_to_info(struct notifier_block *nb)
 {
 	return container_of(nb, struct of_serial_info, clk_notifier);
@@ -218,6 +232,12 @@ static int of_platform_serial_setup(struct platform_device *ofdev,
 		break;
 	case PORT_NPCM:
 		ret = npcm_setup(port);
+		break;
+	case PORT_MTK_BTIF:
+		/* Users of the port on other SoCs do not expect this of RTS. */
+		if (of_device_is_compatible(np, "mediatek,mt6768-btif"))
+			port->set_mctrl = btif_set_mctrl;
+		ret = 0;
 		break;
 	case PORT_LPC3220:
 		port->handle_irq = lpc32xx_handle_irq;

@@ -37,6 +37,19 @@ config MTK_DVFSRC
 	  software, and performing bandwidth scaling to provide the
 	  best achievable performance-per-watt.
 
+config MTK_CONSYS
+	tristate "MediaTek MT6768 connectivity chip"
+	depends on ARCH_MEDIATEK || COMPILE_TEST
+	depends on SERIAL_DEV_BUS && OF && HAS_IOMEM
+	depends on REGULATOR && RESET_CONTROLLER && PINCTRL && PM
+	select FW_LOADER
+	select MFD_SYSCON
+	select MTK_CONSYS_STP
+	help
+	  Say yes here to support the Bluetooth and Wi-Fi block built into
+	  MediaTek MT6768 SoCs. This driver powers it, loads its firmware and
+	  owns the serial link to it.
+
 config MTK_INFRACFG
 	bool "MediaTek INFRACFG Support"
 	select REGMAP

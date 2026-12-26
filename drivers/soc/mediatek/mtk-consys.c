@@ -833,3 +833,4 @@ module_serdev_device_driver(mtk_consys_driver);
 
 MODULE_DESCRIPTION("MediaTek MT6768 connectivity chip");
 MODULE_LICENSE("GPL");
+MODULE_IMPORT_NS("MTK_CONSYS");

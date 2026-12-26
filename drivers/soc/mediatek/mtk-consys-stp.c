@@ -17,6 +17,7 @@
 #include <linux/bits.h>
 #include <linux/crc16.h>
 #include <linux/errno.h>
+#include <linux/export.h>
 #include <linux/minmax.h>
 #include <linux/string.h>
 
@@ -56,12 +57,14 @@ void mtk_stp_reset(struct mtk_stp *stp)
 	stp->rx_len = 0;
 	stp->plain = false;
 }
+EXPORT_SYMBOL_NS_GPL(mtk_stp_reset, "MTK_CONSYS");
 
 void mtk_stp_reset_plain(struct mtk_stp *stp)
 {
 	mtk_stp_reset(stp);
 	stp->plain = true;
 }
+EXPORT_SYMBOL_NS_GPL(mtk_stp_reset_plain, "MTK_CONSYS");
 
 void mtk_stp_init(struct mtk_stp *stp, const struct mtk_stp_ops *ops,
 		  void *priv)
@@ -70,11 +73,13 @@ void mtk_stp_init(struct mtk_stp *stp, const struct mtk_stp_ops *ops,
 	stp->priv = priv;
 	mtk_stp_reset(stp);
 }
+EXPORT_SYMBOL_NS_GPL(mtk_stp_init, "MTK_CONSYS");
 
 bool mtk_stp_pending(const struct mtk_stp *stp)
 {
 	return stp_in_flight(stp);
 }
+EXPORT_SYMBOL_NS_GPL(mtk_stp_pending, "MTK_CONSYS");
 
 static void stp_send_plain(struct mtk_stp *stp, u8 type, const u8 *data,
 			   size_t len)
@@ -118,6 +123,7 @@ int mtk_stp_send(struct mtk_stp *stp, u8 type, const u8 *data, size_t len)
 
 	return 0;
 }
+EXPORT_SYMBOL_NS_GPL(mtk_stp_send, "MTK_CONSYS");
 
 int mtk_stp_timeout(struct mtk_stp *stp)
 {
@@ -135,6 +141,7 @@ int mtk_stp_timeout(struct mtk_stp *stp)
 
 	return 0;
 }
+EXPORT_SYMBOL_NS_GPL(mtk_stp_timeout, "MTK_CONSYS");
 
 static void stp_handle_ack(struct mtk_stp *stp, u8 ack)
 {
@@ -218,3 +225,4 @@ void mtk_stp_rx(struct mtk_stp *stp, const u8 *data, size_t count)
 		}
 	}
 }
+EXPORT_SYMBOL_NS_GPL(mtk_stp_rx, "MTK_CONSYS");

@@ -63,7 +63,11 @@ static int mt7615_start(struct ieee80211_hw *hw)
 		mt7615_mac_enable_nf(dev, 1);
 	}
 
-	if (mt7615_firmware_offload(dev)) {
+	if (is_mt6768(dev)) {
+		ret = mt6768_mcu_set_power_limits(phy);
+		if (ret)
+			goto out;
+	} else if (mt7615_firmware_offload(dev)) {
 		ret = mt76_connac_mcu_set_channel_domain(phy->mt76);
 		if (ret)
 			goto out;

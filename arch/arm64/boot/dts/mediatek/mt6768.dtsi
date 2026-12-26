@@ -1758,17 +1758,17 @@
 		consys: consys@18002000 {
 			compatible = "mediatek,mt6768-consys";
 			reg = <0 0x18002000 0 0x1000>,
-			      <0 0x18007000 0 0x1000>,
 			      <0 0x180b1000 0 0x1000>,
 			      <0 0x180b3000 0 0x1000>,
 			      <0 0x180c1000 0 0x1000>;
-			reg-names = "mcu", "hif", "misc-off", "afe", "misc-on";
+			reg-names = "mcu", "misc-off", "afe", "misc-on";
 		};
 
 		wifi: wifi@18000000 {
-			compatible = "mediatek,wifi";
+			compatible = "mediatek,mt6768-wmac";
 			reg = <0 0x18000000 0 0x100000>;
 			interrupts = <GIC_SPI 285 IRQ_TYPE_LEVEL_LOW>;
+			mediatek,connectivity = <&connectivity>;
 			status = "disabled";
 		};
 

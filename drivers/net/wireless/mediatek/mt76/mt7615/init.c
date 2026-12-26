@@ -349,6 +349,16 @@ void mt7615_init_work(struct mt7615_dev *dev)
 }
 EXPORT_SYMBOL_GPL(mt7615_init_work);
 
+/* The firmware takes no power limits for the channels above */
+static void mt6768_limit_channels(struct ieee80211_supported_band *sband)
+{
+	int i;
+
+	for (i = 0; i < sband->n_channels; i++)
+		if (sband->channels[i].hw_value > 165)
+			sband->channels[i].flags |= IEEE80211_CHAN_DISABLED;
+}
+
 static void
 mt7615_regd_notifier(struct wiphy *wiphy,
 		     struct regulatory_request *request)
@@ -362,6 +372,9 @@ mt7615_regd_notifier(struct wiphy *wiphy,
 	memcpy(dev->mt76.alpha2, request->alpha2, sizeof(dev->mt76.alpha2));
 	dev->mt76.region = request->dfs_region;
 
+	if (is_mt6768(dev))
+		mt6768_limit_channels(&mphy->sband_5g.sband);
+
 	mt7615_init_txpower(dev, &mphy->sband_2g.sband);
 	mt7615_init_txpower(dev, &mphy->sband_5g.sband);
 
@@ -373,6 +386,13 @@ mt7615_regd_notifier(struct wiphy *wiphy,
 	if (mt7615_firmware_offload(phy->dev)) {
 		mt76_connac_mcu_set_channel_domain(mphy);
 		mt76_connac_mcu_set_rate_txpower(mphy);
+	} else if (is_mt6768(dev) &&
+		   test_bit(MT76_STATE_MCU_RUNNING, &dev->mphy.state)) {
+		/*
+		 * The first call comes before there is a firmware;
+		 * mt7615_start() makes up for it.
+		 */
+		mt6768_mcu_set_power_limits(phy);
 	}
 
 	mt7615_mutex_release(dev);

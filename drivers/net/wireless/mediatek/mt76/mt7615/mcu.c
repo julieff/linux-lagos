@@ -11,6 +11,7 @@
 #include "mac.h"
 #include "eeprom.h"
 #include "mt6768_fw.h"
+#include "mt6768_power.h"
 
 static bool prefer_offload_fw = true;
 module_param(prefer_offload_fw, bool, 0644);
@@ -554,6 +555,31 @@ mt7615_mcu_bss_event(struct mt7615_dev *dev, struct sk_buff *skb)
 }
 
 static void
+mt7615_mcu_debug_msg_event(struct mt7615_dev *dev, struct sk_buff *skb)
+{
+	struct {
+		__le16 id;
+		u8 type; /* 3: text */
+		u8 flag;
+		__le32 value;
+		__le16 len;
+		u8 rsv;
+		u8 content[];
+	} __packed *msg;
+	int len;
+
+	skb_pull(skb, sizeof(struct mt7615_mcu_rxd));
+	if (skb->len < sizeof(*msg))
+		return;
+
+	msg = (void *)skb->data;
+	len = min_t(int, le16_to_cpu(msg->len), skb->len - sizeof(*msg));
+	if (msg->type == 3)
+		wiphy_info(mt76_hw(dev)->wiphy, "firmware: %*pEp\n", len,
+			   msg->content);
+}
+
+static void
 mt7615_mcu_rx_unsolicited_event(struct mt7615_dev *dev, struct sk_buff *skb)
 {
 	struct mt7615_mcu_rxd *rxd = (struct mt7615_mcu_rxd *)skb->data;
@@ -574,6 +600,9 @@ mt7615_mcu_rx_unsolicited_event(struct mt7615_dev *dev, struct sk_buff *skb)
 		return;
 	case MCU_EVENT_BSS_ABSENCE:
 		mt7615_mcu_bss_event(dev, skb);
+		break;
+	case MCU_EVENT_DBG_MSG:
+		mt7615_mcu_debug_msg_event(dev, skb);
 		break;
 	case MCU_EVENT_COREDUMP:
 		mt76_connac_mcu_coredump_event(&dev->mt76, skb,
@@ -1528,6 +1557,10 @@ int mt7615_mcu_fw_log_2_host(struct mt7615_dev *dev, u8 ctrl)
 		.ctrl_val = ctrl
 	};
 
+	if (is_mt6768(dev))
+		return mt76_mcu_send_msg(&dev->mt76, MCU_CE_CMD(FWLOG_2_HOST),
+					 &data, sizeof(data), false);
+
 	return mt76_mcu_send_msg(&dev->mt76, MCU_EXT_CMD(FW_LOG_2_HOST),
 				 &data, sizeof(data), true);
 }
@@ -2330,6 +2363,56 @@ int mt7615_mcu_set_test_param(struct mt7615_dev *dev, u8 param, bool test_mode,
 
 	return mt76_mcu_send_msg(&dev->mt76, MCU_EXT_CMD(ATE_CTRL),
 				 &req, sizeof(req), false);
+}
+
+int mt6768_mcu_set_power_limits(struct mt7615_phy *phy)
+{
+	struct mt76_phy *mphy = phy->mt76;
+	struct mt76_dev *mdev = mphy->dev;
+	struct {
+		__le16 country;
+		u8 category; /* 4: table of limits */
+		u8 n_chan;
+		u8 keep; /* add to the last table */
+		u8 band_idx;
+		u8 type; /* 0: 802.11ac */
+		u8 ver;
+		struct {
+			u8 center;
+			/* half dB: cck, then two rate groups for each width */
+			s8 limit[9];
+			u8 flag;
+			u8 valid;
+		} __packed chan[61];
+	} __packed *req;
+	int ch, n = 0, ret;
+
+	req = kzalloc_obj(*req);
+	if (!req)
+		return -ENOMEM;
+
+	req->country = cpu_to_le16(mdev->alpha2[0] << 8 | mdev->alpha2[1]);
+	req->category = 4;
+	req->ver = 1;
+
+	for (ch = 1; ch <= 165; ch += ch < 14 ? 1 : ch == 14 ? 22 :
+				      ch == 64 ? 36 : ch == 144 ? 5 : 2) {
+		struct ieee80211_supported_band *sband;
+
+		sband = ch <= 14 ? &mphy->sband_2g.sband :
+				   &mphy->sband_5g.sband;
+		req->chan[n].center = ch;
+		memset(req->chan[n].limit, mt6768_center_limit(sband, ch),
+		       sizeof(req->chan[n].limit));
+		n++;
+	}
+	req->n_chan = n;
+
+	ret = mt76_mcu_send_msg(mdev, MCU_CE_CMD(SET_COUNTRY_POWER_LIMIT),
+				req, sizeof(*req), false);
+	kfree(req);
+
+	return ret;
 }
 
 int mt7615_mcu_set_sku_en(struct mt7615_phy *phy, bool enable)

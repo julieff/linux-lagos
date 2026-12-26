@@ -443,10 +443,12 @@ config BT_MTKCONSYS
 config BT_MTKCONSYS_KUNIT_TEST
 	tristate "KUnit tests for MediaTek MT6768 Bluetooth" if !KUNIT_ALL_TESTS
 	depends on KUNIT
+	depends on USB || !BT_HCIBTUSB_MTK
+	select AUXILIARY_BUS
+	select BT_MTK
 	default KUNIT_ALL_TESTS
 	help
-	  Tests for the corrections this driver makes to the controller's
-	  events. If unsure, say N.
+	  Tests of the driver with a made-up chip. If unsure, say N.
 
 config BT_QCOMSMD
 	tristate "Qualcomm SMD based HCI support"

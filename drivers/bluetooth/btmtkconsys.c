@@ -119,7 +119,7 @@ static void btmtkconsys_tx_work(struct work_struct *work)
 
 static int btmtkconsys_send(struct hci_dev *hdev, struct sk_buff *skb)
 {
-	struct btmtkconsys *bt = hci_get_drvdata(hdev);
+	struct btmtkconsys *bt = hci_get_priv(hdev);
 
 	switch (hci_skb_pkt_type(skb)) {
 	case HCI_COMMAND_PKT:
@@ -141,7 +141,7 @@ static int btmtkconsys_send(struct hci_dev *hdev, struct sk_buff *skb)
 
 static int btmtkconsys_flush(struct hci_dev *hdev)
 {
-	struct btmtkconsys *bt = hci_get_drvdata(hdev);
+	struct btmtkconsys *bt = hci_get_priv(hdev);
 
 	skb_queue_purge(&bt->txq);
 	return 0;
@@ -158,7 +158,7 @@ static void btmtkconsys_drop_all(struct btmtkconsys *bt)
 
 static int btmtkconsys_open(struct hci_dev *hdev)
 {
-	struct btmtkconsys *bt = hci_get_drvdata(hdev);
+	struct btmtkconsys *bt = hci_get_priv(hdev);
 	int ret;
 
 	bt->rx_complained = false;
@@ -172,7 +172,7 @@ static int btmtkconsys_open(struct hci_dev *hdev)
 
 static int btmtkconsys_close(struct hci_dev *hdev)
 {
-	struct btmtkconsys *bt = hci_get_drvdata(hdev);
+	struct btmtkconsys *bt = hci_get_priv(hdev);
 
 	mtk_consys_func_off(bt->cs, MTK_CONSYS_BT);
 	btmtkconsys_drop_all(bt);
@@ -190,7 +190,7 @@ static int btmtkconsys_probe(struct auxiliary_device *adev,
 	if (!hdev)
 		return -ENOMEM;
 
-	bt = hci_get_drvdata(hdev);
+	bt = hci_get_priv(hdev);
 	bt->hdev = hdev;
 	bt->cs = mtk_consys_from_aux(adev);
 	INIT_WORK(&bt->tx_work, btmtkconsys_tx_work);

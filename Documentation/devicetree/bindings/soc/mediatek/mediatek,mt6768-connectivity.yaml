@@ -1,0 +1,101 @@
+# SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/soc/mediatek/mediatek,mt6768-connectivity.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: MediaTek MT6768 built-in connectivity subsystem
+
+maintainers:
+  - julieff <julieff@users.noreply.github.com>
+
+description:
+  The SoC contains a block with its own processor that provides Bluetooth and
+  Wi-Fi. The host boots it and controls it over the BTIF serial port, so the
+  node is a child of that port. The radio itself is a companion chip connected
+  through dedicated pins.
+
+allOf:
+  - $ref: /schemas/serial/serial-peripheral-props.yaml#
+
+properties:
+  compatible:
+    const: mediatek,mt6768-connectivity
+
+  interrupts:
+    description: Raised by the subsystem to wake the host.
+    maxItems: 1
+
+  memory-region:
+    description:
+      Memory shared with the subsystem's processor, which runs part of its
+      firmware from there. Aligned to 16 MiB.
+    maxItems: 1
+
+  pinctrl-0: true
+  pinctrl-1: true
+
+  pinctrl-names:
+    items:
+      - const: default
+      - const: sleep
+
+  power-domains:
+    maxItems: 1
+
+  resets:
+    description: Holds the subsystem's processor in reset.
+    maxItems: 1
+
+  vcn18-supply:
+    description: 1.8 V for the radio chip.
+
+  vcn28-supply:
+    description: 2.8 V for the radio chip.
+
+  vcn33-supply:
+    description: 3.3 V for the radio chip's amplifiers.
+
+  mediatek,consys:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: Node with the subsystem's control registers.
+
+  mediatek,infracfg:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: System controller that maps the shared memory.
+
+required:
+  - compatible
+  - interrupts
+  - memory-region
+  - power-domains
+  - resets
+  - vcn18-supply
+  - vcn28-supply
+  - vcn33-supply
+  - mediatek,consys
+  - mediatek,infracfg
+
+unevaluatedProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/interrupt-controller/arm-gic.h>
+    #include <dt-bindings/interrupt-controller/irq.h>
+    #include <dt-bindings/power/mediatek,mt6768-power-controller.h>
+    #include <dt-bindings/reset/mediatek,mt6768-wdt.h>
+
+    serial {
+        mcu {
+            compatible = "mediatek,mt6768-connectivity";
+            interrupts = <GIC_SPI 284 IRQ_TYPE_LEVEL_LOW>;
+            memory-region = <&consys_mem>;
+            power-domains = <&spm MT6768_POWER_DOMAIN_CONN>;
+            resets = <&watchdog MT6768_TOPRGU_CONN_MCU_RST>;
+            vcn18-supply = <&mt6358_vcn18_reg>;
+            vcn28-supply = <&mt6358_vcn28_reg>;
+            vcn33-supply = <&mt6358_vcn33_reg>;
+            mediatek,consys = <&consys>;
+            mediatek,infracfg = <&infracfg_ao>;
+        };
+    };

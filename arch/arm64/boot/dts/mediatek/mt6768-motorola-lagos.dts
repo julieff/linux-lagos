@@ -196,7 +196,6 @@
 
 		/* Shared with the connectivity processor; stock lets the kernel place it. */
 		consys_mem: consys-reserve-memory {
-			compatible = "mediatek,consys-reserve-memory";
 			no-map;
 			size = <0 0x400000>;
 			alignment = <0 0x1000000>;
@@ -470,24 +469,18 @@
 	status = "okay";
 };
 
-&consys {
-	pmic = <&pmic>;
-	memory-region = <&consys_mem>;
-	vcn18-supply = <&mt6358_vcn18_reg>;
-	vcn28-supply = <&mt6358_vcn28_reg>;
-	/* The PMIC has one 3.3 V rail; stock switches it for Bluetooth and Wi-Fi separately. */
-	vcn33_bt-supply = <&mt6358_vcn33_reg>;
-	vcn33_wifi-supply = <&mt6358_vcn33_reg>;
-	status = "okay";
-};
-
-&wifi {
-	memory-region = <&wifi_mem>;
-	status = "okay";
-};
-
 &btif {
 	status = "okay";
+};
+
+&connectivity {
+	memory-region = <&consys_mem>;
+	pinctrl-0 = <&conn_pins>;
+	pinctrl-1 = <&conn_sleep_pins>;
+	pinctrl-names = "default", "sleep";
+	vcn18-supply = <&mt6358_vcn18_reg>;
+	vcn28-supply = <&mt6358_vcn28_reg>;
+	vcn33-supply = <&mt6358_vcn33_reg>;
 };
 
 &mt6358codec {
@@ -874,6 +867,39 @@
 		};
 	};
 
+	/* The link between the SoC and the MT6631 radio chip. */
+	conn_pins: conn-pins {
+		pins-data {
+			pinmux = <PINMUX_GPIO113__FUNC_CONN_TOP_CLK>,
+				 <PINMUX_GPIO114__FUNC_CONN_TOP_DATA>,
+				 <PINMUX_GPIO115__FUNC_CONN_BT_CLK>,
+				 <PINMUX_GPIO116__FUNC_CONN_BT_DATA>;
+			drive-strength = <4>;
+		};
+
+		pins-ctrl {
+			pinmux = <PINMUX_GPIO117__FUNC_CONN_WF_CTRL0>,
+				 <PINMUX_GPIO118__FUNC_CONN_WF_CTRL1>,
+				 <PINMUX_GPIO119__FUNC_CONN_WF_CTRL2>,
+				 <PINMUX_GPIO120__FUNC_CONN_WB_PTA>,
+				 <PINMUX_GPIO121__FUNC_CONN_HRST_B>;
+		};
+	};
+
+	conn_sleep_pins: conn-sleep-pins {
+		pins-bus {
+			pinmux = <PINMUX_GPIO113__FUNC_GPIO113>,
+				 <PINMUX_GPIO114__FUNC_GPIO114>,
+				 <PINMUX_GPIO115__FUNC_GPIO115>,
+				 <PINMUX_GPIO116__FUNC_GPIO116>,
+				 <PINMUX_GPIO117__FUNC_GPIO117>,
+				 <PINMUX_GPIO118__FUNC_GPIO118>,
+				 <PINMUX_GPIO119__FUNC_GPIO119>,
+				 <PINMUX_GPIO120__FUNC_GPIO120>,
+				 <PINMUX_GPIO121__FUNC_GPIO121>;
+		};
+	};
+
 	mmc1_pins: mmc1-pins {
 		pins-cd {
 			pinmux = <PINMUX_GPIO18__FUNC_GPIO18>;
@@ -1116,11 +1142,6 @@
 
 	accdet: accdet {
 		compatible = "mediatek,mt6358-accdet";
-	};
-
-	/* Gives the connectivity driver the PMIC's registers. */
-	pmic_consys: consys {
-		compatible = "mediatek,mt6358-consys";
 	};
 };
 

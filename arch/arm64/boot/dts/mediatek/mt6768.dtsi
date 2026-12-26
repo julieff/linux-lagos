@@ -1758,20 +1758,11 @@
 		consys: consys@18002000 {
 			compatible = "mediatek,mt6768-consys";
 			reg = <0 0x18002000 0 0x1000>,
-			      <0 0x10007000 0 0x100>,
-			      <0 0x10001000 0 0x1000>,
-			      <0 0x10006000 0 0x1000>,
 			      <0 0x18007000 0 0x1000>,
 			      <0 0x180b1000 0 0x1000>,
-			      <0 0x180a3000 0 0x1000>,
-			      <0 0x180a5000 0 0x800>,
-			      <0 0x180c1000 0 0x1000>,
-			      <0 0x18004000 0 0x1000>;
-			interrupts = <GIC_SPI 284 IRQ_TYPE_LEVEL_LOW>,
-				     <GIC_SPI 78 IRQ_TYPE_LEVEL_LOW>,
-				     <GIC_SPI 287 IRQ_TYPE_EDGE_FALLING>;
-			power-domains = <&spm MT6768_POWER_DOMAIN_CONN>;
-			status = "disabled";
+			      <0 0x180b3000 0 0x1000>,
+			      <0 0x180c1000 0 0x1000>;
+			reg-names = "mcu", "hif", "misc-off", "afe", "misc-on";
 		};
 
 		wifi: wifi@18000000 {
@@ -1782,17 +1773,23 @@
 		};
 
 		btif: serial@1100c000 {
-			compatible = "mediatek,btif";
-			reg = <0 0x1100c000 0 0x1000>,
-			      <0 0x11000b80 0 0x80>,
-			      <0 0x11000c00 0 0x80>;
-			interrupts = <GIC_SPI 133 IRQ_TYPE_LEVEL_LOW>,
-				     <GIC_SPI 115 IRQ_TYPE_LEVEL_LOW>,
-				     <GIC_SPI 141 IRQ_TYPE_LEVEL_LOW>;
-			clocks = <&infracfg_ao CLK_INFRA_BTIF>,
-				 <&infracfg_ao CLK_INFRA_AP_DMA>;
-			clock-names = "btifc", "apdmac";
+			compatible = "mediatek,mt6768-btif", "mediatek,mtk-btif";
+			reg = <0 0x1100c000 0 0x1000>;
+			interrupts = <GIC_SPI 133 IRQ_TYPE_LEVEL_LOW>;
+			clocks = <&infracfg_ao CLK_INFRA_BTIF>;
+			clock-names = "main";
+			reg-shift = <2>;
+			reg-io-width = <4>;
 			status = "disabled";
+
+			connectivity: mcu {
+				compatible = "mediatek,mt6768-connectivity";
+				interrupts = <GIC_SPI 284 IRQ_TYPE_LEVEL_LOW>;
+				power-domains = <&spm MT6768_POWER_DOMAIN_CONN>;
+				resets = <&watchdog MT6768_TOPRGU_CONN_MCU_RST>;
+				mediatek,consys = <&consys>;
+				mediatek,infracfg = <&infracfg_ao>;
+			};
 		};
 
 		auxadc: adc@11001000 {

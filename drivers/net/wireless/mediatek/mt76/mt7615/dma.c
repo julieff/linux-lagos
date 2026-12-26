@@ -308,10 +308,15 @@ int mt7615_dma_init(struct mt7615_dev *dev)
 
 void mt7615_dma_cleanup(struct mt7615_dev *dev)
 {
+	int i;
+
 	mt76_clear(dev, MT_WPDMA_GLO_CFG,
 		   MT_WPDMA_GLO_CFG_TX_DMA_EN |
 		   MT_WPDMA_GLO_CFG_RX_DMA_EN);
 	mt76_set(dev, MT_WPDMA_GLO_CFG, MT_WPDMA_GLO_CFG_SW_RESET);
+
+	mt76_for_each_q_rx(&dev->mt76, i)
+		napi_disable(&dev->mt76.napi[i]);
 
 	mt76_dma_cleanup(&dev->mt76);
 }

@@ -179,6 +179,20 @@ static int btmtkconsys_close(struct hci_dev *hdev)
 	return 0;
 }
 
+/*
+ * Runs on every opening, as the chip forgets its address. Once there is one,
+ * writing it is an ordinary step that may fail: the core would otherwise take
+ * the controller for one without an address again, and never retry.
+ */
+static int btmtkconsys_setup(struct hci_dev *hdev)
+{
+	if (!bacmp(&hdev->public_addr, BDADDR_ANY))
+		return 0;
+
+	hci_clear_quirk(hdev, HCI_QUIRK_INVALID_BDADDR);
+	return btmtk_set_bdaddr(hdev, &hdev->public_addr);
+}
+
 static int btmtkconsys_probe(struct auxiliary_device *adev,
 			     const struct auxiliary_device_id *id)
 {
@@ -203,6 +217,7 @@ static int btmtkconsys_probe(struct auxiliary_device *adev,
 	hdev->flush = btmtkconsys_flush;
 	hdev->send = btmtkconsys_send;
 	hdev->reset = btmtkconsys_reset;
+	hdev->setup = btmtkconsys_setup;
 	hdev->set_bdaddr = btmtk_set_bdaddr;
 	SET_HCIDEV_DEV(hdev, &adev->dev);
 

@@ -90,7 +90,8 @@ static const struct scpsys_domain_data scpsys_domain_data_mt6768[] = {
 					MT8183_TOP_AXI_PROT_EN_CLR,
 					MT8183_TOP_AXI_PROT_EN_STA1),
 		},
-		.caps = MTK_SCPD_KEEP_DEFAULT_OFF,
+		/* The chip loses its firmware if this goes off in suspend. */
+		.caps = MTK_SCPD_KEEP_DEFAULT_OFF | MTK_SCPD_ACTIVE_WAKEUP,
 	},
 	[MT6768_POWER_DOMAIN_MM] = {
 		.name = "mm",

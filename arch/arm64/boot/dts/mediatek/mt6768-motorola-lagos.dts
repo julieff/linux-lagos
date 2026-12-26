@@ -6,6 +6,7 @@
 
 /dts-v1/;
 #include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/usb/pd.h>
 #include "mt6768.dtsi"
 #include "mt6358.dtsi"
 
@@ -302,6 +303,44 @@
 	status = "okay";
 };
 
+/* The USB-C port controller, an AW35615: a FUSB302 work-alike (ID 0x9a). */
+&i2c6 {
+	clock-frequency = <400000>;
+	pinctrl-0 = <&i2c6_pins>;
+	pinctrl-names = "default";
+	status = "okay";
+
+	typec@24 {
+		compatible = "awinic,aw35615", "fcs,fusb302";
+		reg = <0x24>;
+		interrupts-extended = <&pio 5 IRQ_TYPE_LEVEL_LOW>;
+		pinctrl-0 = <&typec_pins>;
+		pinctrl-names = "default";
+		vbus-supply = <&otg_vbus>;
+
+		connector {
+			compatible = "usb-c-connector";
+			label = "USB-C";
+			data-role = "dual";
+			power-role = "dual";
+			try-power-role = "sink";
+			/* What the charger's boost gives, as stock. */
+			source-pdos = <PDO_FIXED(5000, 1200, PDO_FIXED_DUAL_ROLE |
+						 PDO_FIXED_USB_COMM | PDO_FIXED_DATA_SWAP)>;
+			/* 5 V only: the charger takes no more than 500 mA here. */
+			sink-pdos = <PDO_FIXED(5000, 500, PDO_FIXED_DUAL_ROLE |
+					       PDO_FIXED_USB_COMM | PDO_FIXED_DATA_SWAP)>;
+			op-sink-microwatt = <2500000>;
+
+			port {
+				typec_hs: endpoint {
+					remote-endpoint = <&usb_role>;
+				};
+			};
+		};
+	};
+};
+
 /* The charger's bus. */
 &i2c7 {
 	clock-frequency = <400000>;
@@ -328,6 +367,17 @@
 		input-current-limit-microamp = <500000>;
 		pinctrl-0 = <&charger_pins>;
 		pinctrl-names = "default";
+
+		regulators {
+			/* 5 V out of the USB-C port, from the battery. */
+			otg_vbus: otg-vbus {
+				regulator-name = "otg-vbus";
+				regulator-min-microvolt = <5000000>;
+				regulator-max-microvolt = <5000000>;
+				regulator-min-microamp = <1200000>;
+				regulator-max-microamp = <1200000>;
+			};
+		};
 	};
 };
 
@@ -830,6 +880,15 @@
 		};
 	};
 
+	i2c6_pins: i2c6-pins {
+		pins-bus {
+			pinmux = <PINMUX_GPIO89__FUNC_SCL6>,
+				 <PINMUX_GPIO90__FUNC_SDA6>;
+			bias-pull-up;
+			input-enable;
+		};
+	};
+
 	i2c7_pins: i2c7-pins {
 		pins-bus {
 			pinmux = <PINMUX_GPIO175__FUNC_SCL7>,
@@ -996,6 +1055,14 @@
 		};
 	};
 
+	typec_pins: typec-pins {
+		pins-int {
+			pinmux = <PINMUX_GPIO5__FUNC_GPIO5>;
+			input-enable;
+			bias-pull-up;
+		};
+	};
+
 	uart0_pins: uart0-pins {
 		pins-rx {
 			pinmux = <PINMUX_GPIO95__FUNC_URXD0>;
@@ -1033,10 +1100,16 @@
 	status = "okay";
 };
 
-/* No Type-C port yet: the phone is always the USB device. */
+/* The USB-C controller decides whether the phone is host or device. */
 &usb {
-	dr_mode = "peripheral";
+	dr_mode = "otg";
 	status = "okay";
+
+	port {
+		usb_role: endpoint {
+			remote-endpoint = <&typec_hs>;
+		};
+	};
 };
 
 &u2phy {

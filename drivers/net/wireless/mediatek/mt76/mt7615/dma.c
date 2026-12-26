@@ -51,7 +51,8 @@ mt7615_init_tx_queues(struct mt7615_dev *dev)
 	if (ret)
 		return ret;
 
-	if (!is_mt7615(&dev->mt76))
+	/* the chip never fetches from MT7663's ring for management frames */
+	if (!is_mt7615(&dev->mt76) && !is_mt6768(dev))
 		return mt7622_init_tx_queues_multi(dev);
 
 	ret = mt76_connac_init_tx_queues(&dev->mphy, 0, MT7615_TX_RING_SIZE,
@@ -59,7 +60,9 @@ mt7615_init_tx_queues(struct mt7615_dev *dev)
 	if (ret)
 		return ret;
 
-	return mt76_init_mcu_queue(&dev->mt76, MT_MCUQ_WM, MT7615_TXQ_MCU,
+	return mt76_init_mcu_queue(&dev->mt76, MT_MCUQ_WM,
+				   is_mt6768(dev) ? MT7622_TXQ_MCU :
+						    MT7615_TXQ_MCU,
 				   MT7615_TX_MCU_RING_SIZE, MT_TX_RING_BASE);
 }
 

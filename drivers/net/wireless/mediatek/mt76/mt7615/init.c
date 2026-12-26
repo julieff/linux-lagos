@@ -206,8 +206,11 @@ mt7615_check_offload_capability(struct mt7615_dev *dev)
 				   NL80211_FEATURE_P2P_GO_CTWIN |
 				   NL80211_FEATURE_P2P_GO_OPPPS;
 	} else {
-		dev->ops->hw_scan = NULL;
-		dev->ops->cancel_hw_scan = NULL;
+		if (!is_mt6768(dev)) {
+			dev->ops->hw_scan = NULL;
+			dev->ops->cancel_hw_scan = NULL;
+			wiphy->max_scan_ie_len = IEEE80211_MAX_DATA_LEN;
+		}
 		dev->ops->sched_scan_start = NULL;
 		dev->ops->sched_scan_stop = NULL;
 		dev->ops->set_rekey_data = NULL;
@@ -216,7 +219,6 @@ mt7615_check_offload_capability(struct mt7615_dev *dev)
 
 		wiphy->max_sched_scan_plan_interval = 0;
 		wiphy->max_sched_scan_ie_len = 0;
-		wiphy->max_scan_ie_len = IEEE80211_MAX_DATA_LEN;
 		wiphy->max_sched_scan_ssids = 0;
 		wiphy->max_match_sets = 0;
 		wiphy->max_sched_scan_reqs = 0;
@@ -705,6 +707,7 @@ void mt7615_init_device(struct mt7615_dev *dev)
 	spin_lock_init(&dev->pm.txq_lock);
 	INIT_DELAYED_WORK(&dev->mphy.mac_work, mt7615_mac_work);
 	INIT_DELAYED_WORK(&dev->phy.scan_work, mt7615_scan_work);
+	wiphy_work_init(&dev->phy.scan_rest_work, mt6768_scan_rest_work);
 	INIT_DELAYED_WORK(&dev->coredump.work, mt7615_coredump_work);
 	skb_queue_head_init(&dev->phy.scan_event_list);
 	skb_queue_head_init(&dev->coredump.msg_list);

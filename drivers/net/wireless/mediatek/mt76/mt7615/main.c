@@ -9,6 +9,7 @@
 
 #include <linux/etherdevice.h>
 #include <linux/module.h>
+#include "mt6768_scan.h"
 #include "mt7615.h"
 #include "mcu.h"
 
@@ -1082,6 +1083,9 @@ void mt7615_scan_work(struct work_struct *work)
 		rxd = (struct mt7615_mcu_rxd *)skb->data;
 		if (rxd->eid == MCU_EVENT_SCHED_SCAN_DONE) {
 			ieee80211_sched_scan_results(phy->mt76->hw);
+		} else if (READ_ONCE(phy->scan_rest)) {
+			wiphy_work_queue(phy->mt76->hw->wiphy,
+					 &phy->scan_rest_work);
 		} else if (test_and_clear_bit(MT76_HW_SCANNING,
 					      &phy->mt76->state)) {
 			struct cfg80211_scan_info info = {
@@ -1094,6 +1098,74 @@ void mt7615_scan_work(struct work_struct *work)
 	}
 }
 
+/* The firmware is done with the channels where the phone may send. */
+void mt6768_scan_rest_work(struct wiphy *wiphy, struct wiphy_work *work)
+{
+	struct mt7615_phy *phy = container_of(work, struct mt7615_phy,
+					      scan_rest_work);
+	struct ieee80211_scan_request *rest = phy->scan_rest;
+	struct mt76_phy *mphy = phy->mt76;
+	int err;
+
+	if (!rest)	/* cancelled */
+		return;
+
+	WRITE_ONCE(phy->scan_rest, NULL);
+
+	mt7615_mutex_acquire(phy->dev);
+	clear_bit(MT76_HW_SCANNING, &mphy->state);
+	err = mt76_connac_mcu_hw_scan(mphy, phy->scan_vif, rest);
+	mt7615_mutex_release(phy->dev);
+
+	kfree(rest);
+
+	if (err) {
+		struct cfg80211_scan_info info = {
+			.aborted = true,
+		};
+
+		ieee80211_scan_completed(mphy->hw, &info);
+	}
+}
+
+static int
+mt6768_hw_scan(struct mt7615_phy *phy, struct ieee80211_vif *vif,
+	       struct ieee80211_scan_request *req)
+{
+	struct ieee80211_scan_request *part, *rest;
+	int err;
+
+	if (test_bit(MT76_HW_SCANNING, &phy->mt76->state))
+		return -EBUSY;
+
+	part = mt6768_scan_part(req, false);
+	if (IS_ERR(part))
+		return PTR_ERR(part);
+
+	rest = mt6768_scan_part(req, true);
+	if (IS_ERR(rest)) {
+		kfree(part);
+		return PTR_ERR(rest);
+	}
+
+	if (!part)
+		swap(part, rest);
+	if (!part)
+		return -EINVAL;
+
+	phy->scan_vif = vif;
+	WRITE_ONCE(phy->scan_rest, rest);
+
+	err = mt76_connac_mcu_hw_scan(phy->mt76, vif, part);
+	if (err) {
+		WRITE_ONCE(phy->scan_rest, NULL);
+		kfree(rest);
+	}
+	kfree(part);
+
+	return err;
+}
+
 static int
 mt7615_hw_scan(struct ieee80211_hw *hw, struct ieee80211_vif *vif,
 	       struct ieee80211_scan_request *req)
@@ -1103,11 +1175,14 @@ mt7615_hw_scan(struct ieee80211_hw *hw, struct ieee80211_vif *vif,
 	int err;
 
 	/* fall-back to sw-scan */
-	if (!mt7615_firmware_offload(dev))
+	if (!mt7615_firmware_scan(dev))
 		return 1;
 
 	mt7615_mutex_acquire(dev);
-	err = mt76_connac_mcu_hw_scan(mphy, vif, req);
+	if (is_mt6768(dev))
+		err = mt6768_hw_scan(mphy->priv, vif, req);
+	else
+		err = mt76_connac_mcu_hw_scan(mphy, vif, req);
 	mt7615_mutex_release(dev);
 
 	return err;
@@ -1118,6 +1193,11 @@ mt7615_cancel_hw_scan(struct ieee80211_hw *hw, struct ieee80211_vif *vif)
 {
 	struct mt7615_dev *dev = mt7615_hw_dev(hw);
 	struct mt76_phy *mphy = hw->priv;
+	struct mt7615_phy *phy = mphy->priv;
+	struct ieee80211_scan_request *rest = phy->scan_rest;
+
+	WRITE_ONCE(phy->scan_rest, NULL);
+	kfree(rest);
 
 	mt7615_mutex_acquire(dev);
 	mt76_connac_mcu_cancel_hw_scan(mphy, vif);

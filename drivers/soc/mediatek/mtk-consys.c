@@ -708,12 +708,7 @@ static const struct file_operations consys_func_off_fops = {
 	.write = consys_func_off_write,
 };
 
-static void consys_debugfs_remove(void *dir)
-{
-	debugfs_remove_recursive(dir);
-}
-
-static int consys_debugfs_create(struct mtk_consys *cs)
+static void consys_debugfs_create(struct mtk_consys *cs)
 {
 	struct dentry *dir = debugfs_create_dir("mtk-consys", NULL);
 
@@ -722,7 +717,7 @@ static int consys_debugfs_create(struct mtk_consys *cs)
 	debugfs_create_file("func-off", 0200, dir, cs, &consys_func_off_fops);
 	debugfs_create_file_unsafe("query", 0200, dir, cs, &consys_query_fops);
 	debugfs_create_bool("mute", 0600, dir, &cs->mute);
-	return devm_add_action_or_reset(cs->dev, consys_debugfs_remove, dir);
+	cs->debugfs = dir;
 }
 
 /* Driver */
@@ -769,12 +764,10 @@ static int mtk_consys_probe(struct serdev_device *serdev)
 	ret = mtk_consys_hw_probe(cs);
 	if (ret)
 		return ret;
-	ret = consys_debugfs_create(cs);
-	if (ret)
-		return ret;
 
-	guard(mutex)(&consys_list_lock);
-	list_add(&cs->list, &consys_list);
+	scoped_guard(mutex, &consys_list_lock)
+		list_add(&cs->list, &consys_list);
+	consys_debugfs_create(cs);
 	return 0;
 }
 
@@ -782,6 +775,8 @@ static void mtk_consys_remove(struct serdev_device *serdev)
 {
 	struct mtk_consys *cs = serdev_device_get_drvdata(serdev);
 
+	/* Waits for writers: none may start the chip after the stop below. */
+	debugfs_remove_recursive(cs->debugfs);
 	scoped_guard(mutex, &consys_list_lock)
 		list_del(&cs->list);
 	guard(mutex)(&cs->lock);

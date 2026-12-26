@@ -13,6 +13,7 @@
 
 #include "mtk-consys-stp.h"
 
+struct dentry;
 struct device;
 struct pinctrl;
 struct pinctrl_state;
@@ -53,6 +54,7 @@ struct mtk_consys {
 	struct completion evt_done;
 	struct kfifo tx_fifo;		/* filled under link_lock */
 	struct work_struct tx_work;	/* empties it */
+	struct dentry *debugfs;
 	bool mute;			/* test aid: drop what arrives */
 
 	void __iomem *mcu;

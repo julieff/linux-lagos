@@ -1556,6 +1556,8 @@ static void mt7615_mac_tx_free(struct mt7615_dev *dev, void *data, int len)
 	void *end = data + len;
 	u8 i, count;
 
+	dev->tx_free_events++;
+
 	mt76_queue_tx_cleanup(dev, dev->mphy.q_tx[MT_TXQ_PSD], false);
 	if (is_mt7615(&dev->mt76)) {
 		mt76_queue_tx_cleanup(dev, dev->mphy.q_tx[MT_TXQ_BE], false);
@@ -2068,6 +2070,28 @@ out:
 	queue_delayed_work(dev->mt76.wq, &dev->pm.ps_work, delta);
 }
 
+/*
+ * A firmware that hangs does not say so. But then it reports none of the
+ * frames that it was given.
+ */
+static void mt6768_mac_check_tx(struct mt7615_dev *dev)
+{
+	if (!dev->mt76.token_count ||
+	    dev->tx_free_events != dev->tx_free_seen) {
+		dev->tx_free_seen = dev->tx_free_events;
+		dev->tx_stuck = 0;
+		return;
+	}
+
+	/* about 10 s */
+	if (++dev->tx_stuck < 30)
+		return;
+
+	dev->tx_stuck = 0;
+	dev_err(dev->mt76.dev, "no frame has been sent for 10 s\n");
+	mt6768_mcu_failed(dev);
+}
+
 void mt7615_mac_work(struct work_struct *work)
 {
 	struct mt7615_phy *phy;
@@ -2087,6 +2111,9 @@ void mt7615_mac_work(struct work_struct *work)
 		mt7615_mac_update_mib_stats(phy);
 		mt7615_mac_scs_check(phy);
 	}
+
+	if (is_mt6768(phy->dev))
+		mt6768_mac_check_tx(phy->dev);
 
 	mt7615_mutex_release(phy->dev);
 

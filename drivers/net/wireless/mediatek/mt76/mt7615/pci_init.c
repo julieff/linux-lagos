@@ -88,7 +88,8 @@ int mt7615_register_device(struct mt7615_dev *dev)
 	int ret;
 
 	mt7615_init_device(dev);
-	INIT_WORK(&dev->reset_work, mt7615_mac_reset_work);
+	INIT_WORK(&dev->reset_work, is_mt6768(dev) ? dev->consys->restart :
+						     mt7615_mac_reset_work);
 
 	/* init led callbacks */
 	if (IS_ENABLED(CONFIG_MT76_LEDS) && !is_mt6768(dev)) {
@@ -138,7 +139,7 @@ void mt7615_unregister_device(struct mt7615_dev *dev)
 	mt7615_mutex_release(dev);
 
 	mt7615_unregister_ext_phy(dev);
-	cancel_work_sync(&dev->reset_work);
+	disable_work_sync(&dev->reset_work);
 	mt76_unregister_device(&dev->mt76);
 	if (mcu_running)
 		mt7615_mcu_exit(dev);

@@ -42,6 +42,7 @@ config MTK_CONSYS
 	depends on ARCH_MEDIATEK || COMPILE_TEST
 	depends on SERIAL_DEV_BUS && OF && HAS_IOMEM
 	depends on REGULATOR && RESET_CONTROLLER && PINCTRL && PM
+	select AUXILIARY_BUS
 	select FW_LOADER
 	select MFD_SYSCON
 	select MTK_CONSYS_STP

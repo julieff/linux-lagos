@@ -10,6 +10,7 @@
  * with an event, 02 <op> <length> <data>.
  */
 
+#include <linux/auxiliary_bus.h>
 #include <linux/bitops.h>
 #include <linux/cleanup.h>
 #include <linux/debugfs.h>
@@ -37,13 +38,15 @@
 #define WMT_EVT			0x02
 #define WMT_TIMEOUT_MS		2000
 #define WMT_CALIBRATION_MS	10000
+/* Kept free by other senders, so that a command never has to wait. */
+#define WMT_RESERVED_FRAMES	1
 
 MODULE_FIRMWARE(PATCH_NAME);
 
 static DEFINE_MUTEX(consys_list_lock);
 static LIST_HEAD(consys_list);
 
-static const char * const consys_func_names[] = {
+static const char * const consys_func_names[MTK_CONSYS_FUNCS] = {
 	[MTK_CONSYS_BT] = "bt",
 	[MTK_CONSYS_WIFI] = "wifi",
 };
@@ -220,8 +223,12 @@ static void consys_stp_recv(void *priv, u8 type, const u8 *data, size_t len)
 {
 	struct mtk_consys *cs = priv;
 
+	const struct mtk_consys_client *bt = &cs->clients[MTK_CONSYS_BT];
+
 	if (type == MTK_STP_WMT)
 		consys_rx_event(cs, data, len);
+	else if (type == MTK_STP_BT && bt->ops && bt->ops->bt_recv)
+		bt->ops->bt_recv(bt->priv, data, len);
 	else
 		dev_dbg(cs->dev, "dropped %zu bytes of type %u\n", len, type);
 }
@@ -237,10 +244,33 @@ static void consys_update_ack_timer(struct mtk_consys *cs)
 	lockdep_assert_held(&cs->link_lock);
 
 	if (mtk_stp_pending(&cs->stp))
-		mod_delayed_work(system_wq, &cs->ack_work,
+		mod_delayed_work(system_percpu_wq, &cs->ack_work,
 				 msecs_to_jiffies(MTK_STP_TIMEOUT_MS));
 	else
 		cancel_delayed_work(&cs->ack_work);
+}
+
+/* Tell each user once. */
+static void consys_notify_failed(struct mtk_consys *cs)
+{
+	struct mtk_consys_client *c;
+
+	lockdep_assert_held(&cs->link_lock);
+
+	for (c = cs->clients; c < cs->clients + MTK_CONSYS_FUNCS; c++) {
+		if (!c->on)
+			continue;
+		c->on = false;
+		if (c->ops && c->ops->failed)
+			c->ops->failed(c->priv);
+	}
+}
+
+static void consys_link_fail(struct mtk_consys *cs)
+{
+	cs->link_failed = true;
+	complete(&cs->evt_done);
+	consys_notify_failed(cs);
 }
 
 static void consys_ack_work(struct work_struct *work)
@@ -252,11 +282,12 @@ static void consys_ack_work(struct work_struct *work)
 	if (!cs->link_open)
 		return;
 	if (mtk_stp_timeout(&cs->stp)) {
-		/* Whoever waits for an event finds out now, others later. */
-		cs->link_failed = true;
-		complete(&cs->evt_done);
+		dev_err(cs->dev, "the chip does not acknowledge\n");
+		consys_link_fail(cs);
 		return;
 	}
+	if (mtk_stp_pending(&cs->stp))
+		cs->resends++;
 	consys_update_ack_timer(cs);
 }
 
@@ -264,6 +295,7 @@ static size_t consys_receive_buf(struct serdev_device *serdev, const u8 *data,
 				 size_t count)
 {
 	struct mtk_consys *cs = serdev_device_get_drvdata(serdev);
+	const struct mtk_consys_client *bt = &cs->clients[MTK_CONSYS_BT];
 	u8 acked;
 
 	guard(mutex)(&cs->link_lock);
@@ -274,6 +306,11 @@ static size_t consys_receive_buf(struct serdev_device *serdev, const u8 *data,
 	mtk_stp_rx(&cs->stp, data, count);
 	if (cs->stp.tx_acked != acked)
 		consys_update_ack_timer(cs);
+	if (cs->bt_blocked && mtk_stp_room(&cs->stp) > WMT_RESERVED_FRAMES) {
+		cs->bt_blocked = false;
+		if (bt->on && bt->ops && bt->ops->bt_tx_ready)
+			bt->ops->bt_tx_ready(bt->priv);
+	}
 	return count;
 }
 
@@ -287,6 +324,10 @@ static int consys_wake(struct mtk_consys *cs)
 {
 	int ret;
 
+	guard(mutex)(&cs->wake_lock);
+	scoped_guard(mutex, &cs->link_lock)
+		if (!cs->link_open)
+			return -ENODEV;
 	ret = serdev_device_set_rts(cs->serdev, true);
 	if (ret)
 		return ret;
@@ -476,6 +517,7 @@ static int consys_open_link(struct mtk_consys *cs)
 
 	guard(mutex)(&cs->link_lock);
 	cs->link_failed = false;
+	cs->bt_blocked = false;
 	mtk_stp_reset_plain(&cs->stp);
 	cs->link_open = true;
 	return 0;
@@ -490,6 +532,7 @@ static void consys_close_link(struct mtk_consys *cs)
 	}
 	cancel_delayed_work_sync(&cs->ack_work);
 	disable_work_sync(&cs->tx_work);
+	guard(mutex)(&cs->wake_lock);
 	serdev_device_close(cs->serdev);
 }
 
@@ -499,6 +542,8 @@ static void consys_stop(struct mtk_consys *cs)
 
 	cs->ready = false;
 	cs->funcs = 0;
+	scoped_guard(mutex, &cs->link_lock)
+		consys_notify_failed(cs);
 	consys_close_link(cs);
 	mtk_consys_hw_off(cs);
 }
@@ -556,23 +601,56 @@ static int consys_start(struct mtk_consys *cs)
 
 /* For the Bluetooth and Wi-Fi drivers */
 
-int mtk_consys_func_on(struct mtk_consys *cs, enum mtk_consys_func func)
+static void consys_set_client(struct mtk_consys *cs, enum mtk_consys_func func,
+			      const struct mtk_consys_ops *ops, void *priv)
 {
+	guard(mutex)(&cs->link_lock);
+	cs->clients[func] = (struct mtk_consys_client){ ops, priv };
+}
+
+static bool consys_link_failed(struct mtk_consys *cs)
+{
+	guard(mutex)(&cs->link_lock);
+	return cs->link_failed;
+}
+
+/* From here on the user hears of failures through its ops. */
+static int consys_client_on(struct mtk_consys *cs, enum mtk_consys_func func)
+{
+	guard(mutex)(&cs->link_lock);
+	if (cs->link_failed)
+		return -ETIMEDOUT;
+	cs->clients[func].on = true;
+	return 0;
+}
+
+int mtk_consys_func_on(struct mtk_consys *cs, enum mtk_consys_func func,
+		       const struct mtk_consys_ops *ops, void *priv)
+{
+	const struct mtk_consys_client *c = &cs->clients[func];
 	int ret;
 
 	guard(mutex)(&cs->lock);
+	if (cs->ready && consys_link_failed(cs))
+		consys_stop(cs);
 	if (cs->funcs & BIT(func))
-		return 0;
+		return c->ops == ops && c->priv == priv ? 0 : -EBUSY;
 	if (!cs->ready) {
 		ret = consys_start(cs);
 		if (ret)
 			return ret;
 	}
 
+	consys_set_client(cs, func, ops, priv);
 	ret = consys_wmt_func(cs, func, true);
 	if (!ret)
+		ret = consys_client_on(cs, func);
+	if (!ret) {
 		cs->funcs |= BIT(func);
-	else if (ret != -EPROTO || !cs->funcs)
+		return 0;
+	}
+	consys_set_client(cs, func, NULL, NULL);
+	if (ret != -EPROTO || !cs->funcs)
 		consys_stop(cs);
 	return ret;
 }
@@ -583,6 +661,7 @@ void mtk_consys_func_off(struct mtk_consys *cs, enum mtk_consys_func func)
 	int ret;
 
 	guard(mutex)(&cs->lock);
+	consys_set_client(cs, func, NULL, NULL);
 	/* Off already if the chip failed in the meantime */
 	if (!(cs->funcs & BIT(func)))
 		return;
@@ -593,6 +672,40 @@ void mtk_consys_func_off(struct mtk_consys *cs, enum mtk_consys_func func)
 		consys_stop(cs);
 }
 EXPORT_SYMBOL_GPL(mtk_consys_func_off);
+
+int mtk_consys_bt_send(struct mtk_consys *cs, const u8 *data, size_t len)
+{
+	const struct mtk_consys_client *bt = &cs->clients[MTK_CONSYS_BT];
+	bool wake;
+	int ret;
+
+	scoped_guard(mutex, &cs->link_lock)
+		wake = bt->on && !mtk_stp_pending(&cs->stp);
+	if (wake) {
+		ret = consys_wake(cs);
+		if (ret)
+			return ret;
+	}
+
+	guard(mutex)(&cs->link_lock);
+	if (!bt->on)
+		return -ENODEV;
+	if (mtk_stp_room(&cs->stp) <= WMT_RESERVED_FRAMES) {
+		cs->bt_blocked = true;
+		return -EAGAIN;
+	}
+	ret = mtk_stp_send(&cs->stp, MTK_STP_BT, data, len);
+	if (!ret)
+		consys_update_ack_timer(cs);
+	return ret;
+}
+EXPORT_SYMBOL_GPL(mtk_consys_bt_send);
+
+struct mtk_consys *mtk_consys_from_aux(struct auxiliary_device *adev)
+{
+	return dev_get_platdata(&adev->dev);
+}
+EXPORT_SYMBOL_GPL(mtk_consys_from_aux);
 
 phys_addr_t mtk_consys_mem(struct mtk_consys *cs, size_t *size)
 {
@@ -634,6 +747,7 @@ static int consys_state_show(struct seq_file *s, void *unused)
 	seq_printf(s, "state: %s\n", cs->ready ? "ready" : "off");
 	seq_printf(s, "version: %#x\n", cs->version);
 	seq_printf(s, "starts: %u\n", cs->starts);
+	seq_printf(s, "resends: %u\n", READ_ONCE(cs->resends));
 	seq_puts(s, "users:");
 	for_each_set_bit(func, &cs->funcs, ARRAY_SIZE(consys_func_names))
 		seq_printf(s, " %s", consys_func_names[func]);
@@ -657,6 +771,19 @@ static int consys_query_set(void *data, u64 unused)
 }
 DEFINE_DEBUGFS_ATTRIBUTE(consys_query_fops, NULL, consys_query_set, "%llu\n");
 
+/* Pretend that the chip stopped acknowledging. */
+static int consys_fail_set(void *data, u64 unused)
+{
+	struct mtk_consys *cs = data;
+
+	guard(mutex)(&cs->link_lock);
+	if (!cs->link_open)
+		return -ENODEV;
+	consys_link_fail(cs);
+	return 0;
+}
+DEFINE_DEBUGFS_ATTRIBUTE(consys_fail_fops, NULL, consys_fail_set, "%llu\n");
+
 static ssize_t consys_func_write(struct file *file, const char __user *ubuf,
 				 size_t count, bool on)
 {
@@ -678,7 +805,7 @@ static ssize_t consys_func_write(struct file *file, const char __user *ubuf,
 		return -EINVAL;
 
 	if (on)
-		ret = mtk_consys_func_on(cs, func);
+		ret = mtk_consys_func_on(cs, func, NULL, NULL);
 	else
 		mtk_consys_func_off(cs, func);
 	return ret ?: count;
@@ -716,6 +843,7 @@ static void consys_debugfs_create(struct mtk_consys *cs)
 	debugfs_create_file("func-on", 0200, dir, cs, &consys_func_on_fops);
 	debugfs_create_file("func-off", 0200, dir, cs, &consys_func_off_fops);
 	debugfs_create_file_unsafe("query", 0200, dir, cs, &consys_query_fops);
+	debugfs_create_file_unsafe("fail", 0200, dir, cs, &consys_fail_fops);
 	debugfs_create_bool("mute", 0600, dir, &cs->mute);
 	cs->debugfs = dir;
 }
@@ -725,6 +853,14 @@ static void consys_debugfs_create(struct mtk_consys *cs)
 static void consys_free_fifo(void *fifo)
 {
 	kfifo_free((struct kfifo *)fifo);
+}
+
+static void consys_unregister(struct mtk_consys *cs)
+{
+	/* Waits for writers: none may start the chip afterwards. */
+	debugfs_remove_recursive(cs->debugfs);
+	scoped_guard(mutex, &consys_list_lock)
+		list_del(&cs->list);
 }
 
 static int mtk_consys_probe(struct serdev_device *serdev)
@@ -739,6 +875,9 @@ static int mtk_consys_probe(struct serdev_device *serdev)
 	cs->dev = dev;
 	cs->serdev = serdev;
 	ret = devm_mutex_init(dev, &cs->lock);
+	if (ret)
+		return ret;
+	ret = devm_mutex_init(dev, &cs->wake_lock);
 	if (ret)
 		return ret;
 	ret = devm_mutex_init(dev, &cs->link_lock);
@@ -768,6 +907,13 @@ static int mtk_consys_probe(struct serdev_device *serdev)
 	scoped_guard(mutex, &consys_list_lock)
 		list_add(&cs->list, &consys_list);
 	consys_debugfs_create(cs);
+
+	/* For the Bluetooth driver, which has no hardware of its own */
+	cs->bt_adev = auxiliary_device_create(dev, KBUILD_MODNAME, "bt", cs, 0);
+	if (!cs->bt_adev) {
+		consys_unregister(cs);
+		return -ENODEV;
+	}
 	return 0;
 }
 
@@ -775,10 +921,8 @@ static void mtk_consys_remove(struct serdev_device *serdev)
 {
 	struct mtk_consys *cs = serdev_device_get_drvdata(serdev);
 
-	/* Waits for writers: none may start the chip after the stop below. */
-	debugfs_remove_recursive(cs->debugfs);
-	scoped_guard(mutex, &consys_list_lock)
-		list_del(&cs->list);
+	auxiliary_device_destroy(cs->bt_adev);
+	consys_unregister(cs);
 	guard(mutex)(&cs->lock);
 	consys_stop(cs);
 }

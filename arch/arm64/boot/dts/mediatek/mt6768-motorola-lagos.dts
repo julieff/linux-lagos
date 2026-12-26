@@ -1171,3 +1171,7 @@
 &u2phy {
 	status = "okay";
 };
+
+&wifi {
+	status = "okay";
+};

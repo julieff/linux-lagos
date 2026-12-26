@@ -8,6 +8,7 @@
  */
 
 #include <linux/etherdevice.h>
+#include <linux/mfd/syscon.h>
 #include "mt7615.h"
 #include "mac.h"
 #include "eeprom.h"
@@ -62,6 +63,22 @@ static int mt7615_init_hardware(struct mt7615_dev *dev)
 	dev->mt76.global_wcid.idx = idx;
 	dev->mt76.global_wcid.hw_key_idx = -1;
 	rcu_assign_pointer(dev->mt76.wcid[idx], &dev->mt76.global_wcid);
+
+	return 0;
+}
+
+static int mt7622_wmac_init(struct mt7615_dev *dev)
+{
+	struct device_node *np = dev->mt76.dev->of_node;
+
+	if (!is_mt7622(&dev->mt76))
+		return 0;
+
+	dev->infracfg = syscon_regmap_lookup_by_phandle(np, "mediatek,infracfg");
+	if (IS_ERR(dev->infracfg)) {
+		dev_err(dev->mt76.dev, "Cannot find infracfg controller\n");
+		return PTR_ERR(dev->infracfg);
+	}
 
 	return 0;
 }
@@ -127,3 +144,4 @@ void mt7615_unregister_device(struct mt7615_dev *dev)
 
 	mt76_free_device(&dev->mt76);
 }
+EXPORT_SYMBOL_GPL(mt7615_unregister_device);

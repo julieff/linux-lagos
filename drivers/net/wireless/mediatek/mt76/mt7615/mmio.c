@@ -3,8 +3,6 @@
 
 #include <linux/kernel.h>
 #include <linux/module.h>
-#include <linux/platform_device.h>
-#include <linux/pci.h>
 
 #include "mt7615.h"
 #include "regs.h"
@@ -35,6 +33,7 @@ const u32 mt7615e_reg_map[] = {
 	[MT_TOP_MISC_BASE]	= 0xc0000,
 	[MT_EFUSE_ADDR_BASE]	= 0x81070000,
 };
+EXPORT_SYMBOL_GPL(mt7615e_reg_map);
 
 const u32 mt7663e_reg_map[] = {
 	[MT_TOP_CFG_BASE]	= 0x01000,
@@ -62,6 +61,7 @@ const u32 mt7663e_reg_map[] = {
 	[MT_TOP_MISC_BASE]	= 0xc0000,
 	[MT_EFUSE_ADDR_BASE]	= 0x78011000,
 };
+EXPORT_SYMBOL_GPL(mt7663e_reg_map);
 
 static void
 mt7615_rx_poll_complete(struct mt76_dev *mdev, enum mt76_rxq_id q)
@@ -224,7 +224,7 @@ int mt7615_mmio_probe(struct device *pdev, void __iomem *mem_base,
 	mt76_wr(dev, MT_INT_MASK_CSR, 0);
 
 	ret = devm_request_irq(mdev->dev, irq, mt7615_irq_handler,
-			       IRQF_SHARED, KBUILD_MODNAME, dev);
+			       IRQF_SHARED, dev_driver_string(pdev), dev);
 	if (ret)
 		goto err_free_dev;
 
@@ -244,32 +244,7 @@ err_free_dev:
 
 	return ret;
 }
+EXPORT_SYMBOL_GPL(mt7615_mmio_probe);
 
-static int __init mt7615_init(void)
-{
-	int ret;
-
-	ret = pci_register_driver(&mt7615_pci_driver);
-	if (ret)
-		return ret;
-
-	if (IS_ENABLED(CONFIG_MT7622_WMAC)) {
-		ret = platform_driver_register(&mt7622_wmac_driver);
-		if (ret)
-			pci_unregister_driver(&mt7615_pci_driver);
-	}
-
-	return ret;
-}
-
-static void __exit mt7615_exit(void)
-{
-	if (IS_ENABLED(CONFIG_MT7622_WMAC))
-		platform_driver_unregister(&mt7622_wmac_driver);
-	pci_unregister_driver(&mt7615_pci_driver);
-}
-
-module_init(mt7615_init);
-module_exit(mt7615_exit);
-MODULE_DESCRIPTION("MediaTek MT7615E MMIO helpers");
+MODULE_DESCRIPTION("MediaTek MT7615 family MMIO helpers");
 MODULE_LICENSE("Dual BSD/GPL");

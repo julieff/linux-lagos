@@ -65,5 +65,7 @@ void mtk_stp_rx(struct mtk_stp *stp, const u8 *data, size_t len);
 /* No acknowledgement for MTK_STP_TIMEOUT_MS: send again, -EIO to give up. */
 int mtk_stp_timeout(struct mtk_stp *stp);
 bool mtk_stp_pending(const struct mtk_stp *stp);
+/* How many frames may be sent before the next acknowledgement */
+unsigned int mtk_stp_room(const struct mtk_stp *stp);
 
 #endif

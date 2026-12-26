@@ -111,6 +111,82 @@ static void mt6768_wmac_remove(struct platform_device *pdev)
 	mtk_consys_func_off(wmac->cs, MTK_CONSYS_WIFI);
 }
 
+static void mt6768_wmac_restart_queues(struct mt7615_dev *dev,
+				       struct mt6768_wmac *wmac)
+{
+	int i;
+
+	mt76_worker_enable(&dev->mt76.tx_worker);
+	mt76_for_each_q_rx(&dev->mt76, i)
+		napi_enable(&dev->mt76.napi[i]);
+	napi_enable(&dev->mt76.tx_napi);
+	enable_irq(wmac->irq);
+
+	/* for what has come in between */
+	local_bh_disable();
+	mt76_for_each_q_rx(&dev->mt76, i)
+		napi_schedule(&dev->mt76.napi[i]);
+	napi_schedule(&dev->mt76.tx_napi);
+	local_bh_enable();
+}
+
+/* By now mac80211 has disconnected; it sets everything up again afterwards. */
+static int mt6768_wmac_suspend(struct device *device)
+{
+	struct mt7615_dev *dev = dev_get_drvdata(device);
+	struct mt6768_wmac *wmac = container_of(dev->consys, struct mt6768_wmac,
+						shared);
+	int i, err;
+
+	if (!mt7615_wait_for_mcu_init(dev))
+		return 0;
+
+	dev->pm.suspended = true;
+	cancel_delayed_work_sync(&dev->pm.ps_work);
+
+	err = mt7615_mcu_set_drv_ctrl(dev);
+	if (err) {
+		dev->pm.suspended = false;
+		return err;
+	}
+
+	disable_irq(wmac->irq);
+	tasklet_kill(&dev->mt76.irq_tasklet);
+	mt76_worker_disable(&dev->mt76.tx_worker);
+	napi_disable(&dev->mt76.tx_napi);
+	mt76_for_each_q_rx(&dev->mt76, i)
+		napi_disable(&dev->mt76.napi[i]);
+	cancel_work_sync(&dev->pm.wake_work);
+
+	err = mt7615_mcu_set_fw_ctrl(dev);
+	if (!err)
+		return 0;
+
+	mt6768_wmac_restart_queues(dev, wmac);
+	dev->pm.suspended = false;
+	return err;
+}
+
+static int mt6768_wmac_resume(struct device *device)
+{
+	struct mt7615_dev *dev = dev_get_drvdata(device);
+	struct mt6768_wmac *wmac = container_of(dev->consys, struct mt6768_wmac,
+						shared);
+	int err;
+
+	if (!mt7615_wait_for_mcu_init(dev))
+		return 0;
+
+	err = mt7615_mcu_set_drv_ctrl(dev);
+	mt6768_wmac_restart_queues(dev, wmac);
+	dev->pm.suspended = false;
+
+	return err;
+}
+
+static DEFINE_SIMPLE_DEV_PM_OPS(mt6768_wmac_pm_ops, mt6768_wmac_suspend,
+				mt6768_wmac_resume);
+
 static const struct of_device_id mt6768_wmac_of_match[] = {
 	{ .compatible = "mediatek,mt6768-wmac" },
 	{}
@@ -121,6 +197,7 @@ static struct platform_driver mt6768_wmac_driver = {
 	.driver = {
 		.name = "mt6768-wmac",
 		.of_match_table = mt6768_wmac_of_match,
+		.pm = pm_sleep_ptr(&mt6768_wmac_pm_ops),
 	},
 	.probe = mt6768_wmac_probe,
 	.remove = mt6768_wmac_remove,

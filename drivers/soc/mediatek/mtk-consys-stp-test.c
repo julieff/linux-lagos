@@ -277,6 +277,69 @@ static void stp_plain_receive(struct kunit *test)
 					   sizeof(query)), -EAGAIN);
 }
 
+static void stp_room(struct kunit *test)
+{
+	struct stp_ctx *ctx = test->priv;
+	int i;
+
+	for (i = 7; i > 0; i--) {
+		KUNIT_EXPECT_EQ(test, mtk_stp_room(&ctx->stp), i);
+		KUNIT_ASSERT_EQ(test, mtk_stp_send(&ctx->stp, MTK_STP_BT, query,
+						   sizeof(query)), 0);
+	}
+	KUNIT_EXPECT_EQ(test, mtk_stp_room(&ctx->stp), 0);
+	chip_ack(ctx, 6);
+	KUNIT_EXPECT_EQ(test, mtk_stp_room(&ctx->stp), 7);
+}
+
+static void stp_lost_payload(struct kunit *test)
+{
+	struct stp_ctx *ctx = test->priv;
+	u8 f[16];
+	size_t n = chip_frame(f, 0, 7, MTK_STP_WMT, event, sizeof(event));
+
+	mtk_stp_rx(&ctx->stp, f, 6);
+	mtk_stp_rx(&ctx->stp, f + 9, n - 9);
+	KUNIT_EXPECT_EQ(test, ctx->rx_count, 0);
+	/* The start of the next frame fills the gap, so that one is lost too. */
+	mtk_stp_rx(&ctx->stp, f, n);
+	mtk_stp_rx(&ctx->stp, f, n);
+	KUNIT_ASSERT_EQ(test, ctx->rx_count, 1);
+	KUNIT_ASSERT_EQ(test, ctx->rx_len, sizeof(event));
+	KUNIT_EXPECT_MEMEQ(test, ctx->rx, event, sizeof(event));
+}
+
+static void stp_ack_never_sent(struct kunit *test)
+{
+	struct stp_ctx *ctx = test->priv;
+
+	mtk_stp_send(&ctx->stp, MTK_STP_BT, query, sizeof(query));
+	mtk_stp_send(&ctx->stp, MTK_STP_BT, query, sizeof(query));
+	chip_ack(ctx, 4);
+	KUNIT_EXPECT_EQ(test, mtk_stp_room(&ctx->stp), 5);
+	chip_ack(ctx, 1);
+	KUNIT_EXPECT_EQ(test, mtk_stp_room(&ctx->stp), 7);
+}
+
+static void stp_header_too_long(struct kunit *test)
+{
+	static const u16 lengths[] = { 2049, 4095 };
+	struct stp_ctx *ctx = test->priv;
+	u8 f[16];
+	size_t n;
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(lengths); i++) {
+		u8 hdr[4] = { 0x87, lengths[i] >> 8, lengths[i] & 0xff };
+
+		hdr[3] = hdr[0] + hdr[1] + hdr[2];
+		mtk_stp_rx(&ctx->stp, hdr, sizeof(hdr));
+		n = chip_frame(f, i, 7, MTK_STP_WMT, event, sizeof(event));
+		mtk_stp_rx(&ctx->stp, f, n);
+		KUNIT_EXPECT_EQ(test, ctx->rx_count, i + 1);
+	}
+}
+
 static struct kunit_case stp_cases[] = {
 	KUNIT_CASE(stp_first_frame),
 	KUNIT_CASE(stp_ack_on_receive),
@@ -289,6 +352,10 @@ static struct kunit_case stp_cases[] = {
 	KUNIT_CASE(stp_oversize),
 	KUNIT_CASE(stp_plain_send),
 	KUNIT_CASE(stp_plain_receive),
+	KUNIT_CASE(stp_room),
+	KUNIT_CASE(stp_lost_payload),
+	KUNIT_CASE(stp_ack_never_sent),
+	KUNIT_CASE(stp_header_too_long),
 	{}
 };
 

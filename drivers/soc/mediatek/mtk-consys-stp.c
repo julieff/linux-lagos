@@ -81,6 +81,12 @@ bool mtk_stp_pending(const struct mtk_stp *stp)
 }
 EXPORT_SYMBOL_NS_GPL(mtk_stp_pending, "MTK_CONSYS");
 
+unsigned int mtk_stp_room(const struct mtk_stp *stp)
+{
+	return MTK_STP_WINDOW - stp_in_flight(stp);
+}
+EXPORT_SYMBOL_NS_GPL(mtk_stp_room, "MTK_CONSYS");
+
 static void stp_send_plain(struct mtk_stp *stp, u8 type, const u8 *data,
 			   size_t len)
 {

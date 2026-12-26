@@ -503,7 +503,7 @@ static int mt7615_mac_fill_rx(struct mt7615_dev *dev, struct sk_buff *skb)
 		status->phy_idx = phy_idx;
 	}
 
-	if (!mt7615_firmware_offload(dev) && chfreq != phy->chfreq)
+	if (!mt7615_firmware_scan(dev) && chfreq != phy->chfreq)
 		return -EINVAL;
 
 	mt7615_get_status_freq_info(dev, mphy, status, chfreq);

@@ -190,6 +190,11 @@ struct mt7615_phy {
 	struct sk_buff_head scan_event_list;
 	struct delayed_work scan_work;
 
+	/* mt6768: the listening half of a scan, protected by the wiphy lock */
+	struct wiphy_work scan_rest_work;
+	struct ieee80211_scan_request *scan_rest;
+	struct ieee80211_vif *scan_vif;
+
 	struct work_struct roc_work;
 	struct timer_list roc_timer;
 	wait_queue_head_t roc_wait;
@@ -422,6 +427,12 @@ static inline bool is_mt6768(struct mt7615_dev *dev)
 	return dev->consys;
 }
 
+/* MT6768's firmware scans by itself, but knows no other offload of MT7663 */
+static inline bool mt7615_firmware_scan(struct mt7615_dev *dev)
+{
+	return mt7615_firmware_offload(dev) || is_mt6768(dev);
+}
+
 static inline u16 mt7615_wtbl_size(struct mt7615_dev *dev)
 {
 	if (is_mt6768(dev))
@@ -465,6 +476,7 @@ mt7615_get_macwork_timeout(struct mt7615_dev *dev)
 
 void mt7615_dma_reset(struct mt7615_dev *dev);
 void mt7615_scan_work(struct work_struct *work);
+void mt6768_scan_rest_work(struct wiphy *wiphy, struct wiphy_work *work);
 void mt7615_roc_work(struct work_struct *work);
 void mt7615_roc_timer(struct timer_list *timer);
 void mt7615_init_txpower(struct mt7615_dev *dev,

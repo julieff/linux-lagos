@@ -57,6 +57,23 @@ mt7615_write_fw_txp(struct mt7615_dev *dev, struct mt76_tx_info *tx_info,
 	*rept_wds_wcid = 0xff;
 }
 
+/* With the firmware choosing the rates, no one else asks for the sessions. */
+static void mt6768_tx_check_aggr(struct mt76_wcid *wcid,
+				 struct ieee80211_sta *sta, struct sk_buff *skb)
+{
+	struct ieee80211_hdr *hdr = (struct ieee80211_hdr *)skb->data;
+	u8 tid = skb->priority & IEEE80211_QOS_CTL_TID_MASK;
+
+	if (!sta || !sta->deflink.ht_cap.ht_supported ||
+	    !ieee80211_is_data_qos(hdr->frame_control) ||
+	    skb->protocol == cpu_to_be16(ETH_P_PAE))
+		return;
+
+	if (!test_and_set_bit(tid, &wcid->ampdu_state) &&
+	    ieee80211_start_tx_ba_session(sta, tid, 0))
+		clear_bit(tid, &wcid->ampdu_state);
+}
+
 int mt7615_tx_prepare_skb(struct mt76_dev *mdev, void *txwi_ptr,
 			  enum mt76_txq_id qid, struct mt76_wcid *wcid,
 			  struct ieee80211_sta *sta,
@@ -88,6 +105,9 @@ int mt7615_tx_prepare_skb(struct mt76_dev *mdev, void *txwi_ptr,
 				     msta->rates);
 		spin_unlock_bh(&dev->mt76.lock);
 	}
+
+	if (is_mt6768(dev))
+		mt6768_tx_check_aggr(wcid, sta, tx_info->skb);
 
 	t = (struct mt76_txwi_cache *)(txwi + mdev->drv->txwi_size);
 	t->skb = tx_info->skb;

@@ -1084,8 +1084,22 @@ static const struct mt7615_mcu_ops sta_update_ops = {
 };
 
 static int
-mt6768_mcu_sta_ba(struct mt7615_dev *dev, struct ieee80211_ampdu_params *params,
-		  bool enable, bool tx)
+mt6768_mcu_tx_ba(struct mt7615_dev *dev, struct ieee80211_ampdu_params *params,
+		 bool enable)
+{
+	struct mt7615_sta *msta = (struct mt7615_sta *)params->sta->drv_priv;
+	u32 addr = mt7615_mac_wtbl_addr(dev, msta->wcid.idx) + 4 * 4;
+
+	/* no command does this: the firmware expects to run the session */
+	mt76_wr(dev, addr, mt6768_wtbl_tx_ba(mt76_rr(dev, addr), params->tid,
+					     params->buf_size, enable));
+
+	return 0;
+}
+
+static int
+mt6768_mcu_rx_ba(struct mt7615_dev *dev, struct ieee80211_ampdu_params *params,
+		 bool enable)
 {
 	struct mt7615_sta *msta = (struct mt7615_sta *)params->sta->drv_priv;
 	struct sk_buff *skb;
@@ -1095,24 +1109,10 @@ mt6768_mcu_sta_ba(struct mt7615_dev *dev, struct ieee80211_ampdu_params *params,
 	if (IS_ERR(skb))
 		return PTR_ERR(skb);
 
-	mt76_connac_mcu_sta_ba_tlv(skb, params, enable, tx);
+	mt76_connac_mcu_sta_ba_tlv(skb, params, enable, false);
 
 	return mt76_mcu_skb_send_msg(&dev->mt76, skb,
 				     MCU_EXT_CMD(STA_REC_UPDATE), true);
-}
-
-static int
-mt6768_mcu_tx_ba(struct mt7615_dev *dev, struct ieee80211_ampdu_params *params,
-		 bool enable)
-{
-	return mt6768_mcu_sta_ba(dev, params, enable, true);
-}
-
-static int
-mt6768_mcu_rx_ba(struct mt7615_dev *dev, struct ieee80211_ampdu_params *params,
-		 bool enable)
-{
-	return mt6768_mcu_sta_ba(dev, params, enable, false);
 }
 
 static int
@@ -1121,6 +1121,89 @@ mt6768_mcu_sta_decap(struct mt7615_dev *dev, struct ieee80211_vif *vif,
 {
 	/* the firmware has it switched on for every station */
 	return 0;
+}
+
+static int
+mt6768_mcu_add_dev(struct mt7615_phy *phy, struct ieee80211_vif *vif,
+		   bool enable)
+{
+	struct mt7615_vif *mvif = (struct mt7615_vif *)vif->drv_priv;
+	struct mt6768_dev_req req = {
+		.bss_idx = mvif->mt76.idx,
+		.active = enable,
+		.omac_idx = mvif->mt76.omac_idx,
+		.bmc_wlan_idx = mvif->sta.wcid.idx,
+	};
+
+	memcpy(req.addr, vif->addr, ETH_ALEN);
+
+	return mt76_mcu_send_msg(phy->mt76->dev, MCU_CE_CMD(BSS_ACTIVATE_CTRL),
+				 &req, sizeof(req), false);
+}
+
+static int
+mt6768_mcu_add_bss(struct mt7615_phy *phy, struct ieee80211_vif *vif,
+		   struct ieee80211_sta *sta, bool enable)
+{
+	struct mt7615_vif *mvif = (struct mt7615_vif *)vif->drv_priv;
+	struct ieee80211_bss_conf *conf = &vif->bss_conf;
+	struct cfg80211_chan_def *chandef = &phy->mt76->chandef;
+	struct mt6768_bss_req req = {
+		.idx = mvif->mt76.idx,
+		.disconnected = !enable,
+		.sta_idx = MT6768_STA_NONE,
+		.auth_mode = MT6768_AUTH_WPA2_PSK,
+		.cipher = MT6768_CIPHER_CCMP,
+		.bmc_wlan_idx = mvif->sta.wcid.idx,
+		.chan.bss_idx = mvif->mt76.idx,
+		.wmm_set = mvif->mt76.wmm_idx,
+	};
+	struct mt6768_sta_req peer = {};
+
+	rcu_read_lock();
+	/* a change of the cipher comes without the peer */
+	if (enable && !sta)
+		sta = ieee80211_find_sta(vif, conf->bssid);
+
+	if (enable && sta) {
+		peer.idx = ((struct mt7615_sta *)sta->drv_priv)->wcid.idx;
+		peer.qos = sta->wme;
+		mt6768_sta_fill(&peer, &sta->deflink, chandef->chan->band);
+		mt6768_bss_fill(&req, chandef, &peer,
+				hweight8(phy->mt76->antenna_mask));
+
+		memcpy(req.bssid, conf->bssid, ETH_ALEN);
+		req.chan.ht_op2 = cpu_to_le16(conf->ht_operation_mode);
+		req.chan.erp_protect = conf->use_cts_prot;
+		req.chan.short_preamble = conf->use_short_preamble;
+		req.chan.short_slot = conf->use_short_slot;
+	}
+	rcu_read_unlock();
+
+	return mt76_mcu_send_msg(phy->mt76->dev, MCU_CE_CMD(SET_BSS_INFO), &req,
+				 sizeof(req), false);
+}
+
+/*
+ * The transmit status has the mode, the MCS and the streams of a frame, but
+ * not its width. Without a rate table of ours, assume the peer's.
+ */
+static void
+mt6768_sta_status_rates(struct mt7615_sta *msta, struct ieee80211_link_sta *peer)
+{
+	u16 flags = 0;
+	int i, j;
+
+	if (peer->bandwidth >= IEEE80211_STA_RX_BW_80)
+		flags = IEEE80211_TX_RC_80_MHZ_WIDTH;
+	else if (peer->bandwidth == IEEE80211_STA_RX_BW_40)
+		flags = IEEE80211_TX_RC_40_MHZ_WIDTH;
+
+	for (i = 0; i < ARRAY_SIZE(msta->rateset); i++) {
+		msta->rateset[i].probe_rate.idx = -1;
+		for (j = 0; j < ARRAY_SIZE(msta->rateset[i].rates); j++)
+			msta->rateset[i].rates[j].flags = flags;
+	}
 }
 
 static int
@@ -1142,7 +1225,7 @@ mt6768_mcu_add_sta(struct mt7615_phy *phy, struct ieee80211_vif *vif,
 		.rcpi = 110, /* -55 dBm, until the firmware has measured */
 		.rts_policy = MT6768_STA_RTS_LEGACY,
 		.tx_sgi = 1,
-		/* no tx_ampdu: mac80211 asks for the sessions, not the firmware */
+		/* no tx_ampdu: the firmware must not start sessions as well */
 		.rx_ampdu = 1,
 		.tx_ba_size = 64,
 		.rx_ba_size = 64,
@@ -1158,6 +1241,11 @@ mt6768_mcu_add_sta(struct mt7615_phy *phy, struct ieee80211_vif *vif,
 		return mt76_mcu_send_msg(mdev, MCU_CE_CMD(REMOVE_STA_RECORD),
 					 &remove, sizeof(remove), false);
 	}
+
+	/* the firmware fills the rate table */
+	msta->rate_count = MT6768_STA_TX_COUNT;
+	mt6768_sta_status_rates(msta, &sta->deflink);
+	msta->wcid.tx_info |= MT_WCID_TX_INFO_SET;
 
 	req.idx = msta->wcid.idx;
 	req.wlan_idx = msta->wcid.idx;
@@ -1176,8 +1264,8 @@ mt6768_mcu_add_sta(struct mt7615_phy *phy, struct ieee80211_vif *vif,
 static const struct mt7615_mcu_ops mt6768_update_ops = {
 	.add_beacon_offload = mt7615_mcu_add_beacon_offload,
 	.set_pm_state = mt7615_mcu_ctrl_pm_state,
-	.add_dev_info = mt7615_mcu_add_dev,
-	.add_bss_info = mt7615_mcu_add_bss,
+	.add_dev_info = mt6768_mcu_add_dev,
+	.add_bss_info = mt6768_mcu_add_bss,
 	.add_tx_ba = mt6768_mcu_tx_ba,
 	.add_rx_ba = mt6768_mcu_rx_ba,
 	.sta_add = mt6768_mcu_add_sta,

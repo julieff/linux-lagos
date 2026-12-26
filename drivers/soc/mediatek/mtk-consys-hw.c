@@ -119,6 +119,7 @@ static int consys_supplies_on(struct mtk_consys *cs)
 		dev_err(cs->dev, "cannot enable vcn28: %d\n", ret);
 		goto err_vcn33;
 	}
+	cs->vcn28_on = true;
 	return 0;
 
 err_vcn33:
@@ -128,9 +129,16 @@ err_vcn18:
 	return ret;
 }
 
+void mtk_consys_hw_calibrated(struct mtk_consys *cs)
+{
+	if (cs->vcn28_on)
+		regulator_disable(cs->vcn28);
+	cs->vcn28_on = false;
+}
+
 static void consys_supplies_off(struct mtk_consys *cs)
 {
-	regulator_disable(cs->vcn28);
+	mtk_consys_hw_calibrated(cs);
 	regulator_disable(cs->vcn33);
 	regulator_disable(cs->vcn18);
 }
@@ -214,7 +222,7 @@ int mtk_consys_hw_on(struct mtk_consys *cs)
 	}
 	msleep(20);
 
-	cs->state = MTK_CONSYS_ROM_RUNNING;
+	cs->powered = true;
 	return 0;
 
 err_reset:
@@ -230,10 +238,10 @@ err_supplies:
 
 void mtk_consys_hw_off(struct mtk_consys *cs)
 {
-	if (cs->state == MTK_CONSYS_OFF)
+	if (!cs->powered)
 		return;
 
-	cs->state = MTK_CONSYS_OFF;
+	cs->powered = false;
 	reset_control_assert(cs->reset);
 	pm_runtime_put_sync(cs->dev);
 	pinctrl_select_state(cs->pinctrl, cs->pins_off);

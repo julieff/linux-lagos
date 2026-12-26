@@ -9,6 +9,9 @@
  *   payload, then its CRC16, low byte first
  *
  * A header with length 0 is a pure acknowledgement and has no CRC.
+ *
+ * Until it is told otherwise the chip uses plain frames, in which both numbers,
+ * the header sum and the CRC are 0 and nothing is acknowledged.
  */
 
 #include <linux/bits.h>
@@ -51,6 +54,13 @@ void mtk_stp_reset(struct mtk_stp *stp)
 	stp->rx_last = STP_SEQ_MASK;
 	stp->retries = 0;
 	stp->rx_len = 0;
+	stp->plain = false;
+}
+
+void mtk_stp_reset_plain(struct mtk_stp *stp)
+{
+	mtk_stp_reset(stp);
+	stp->plain = true;
 }
 
 void mtk_stp_init(struct mtk_stp *stp, const struct mtk_stp_ops *ops,
@@ -66,6 +76,21 @@ bool mtk_stp_pending(const struct mtk_stp *stp)
 	return stp_in_flight(stp);
 }
 
+static void stp_send_plain(struct mtk_stp *stp, u8 type, const u8 *data,
+			   size_t len)
+{
+	u8 *frame = stp->tx_buf[0];
+
+	frame[0] = STP_SYNC;
+	frame[1] = type << 4 | len >> 8;
+	frame[2] = len;
+	frame[3] = 0;
+	memcpy(frame + MTK_STP_HDR_LEN, data, len);
+	memset(frame + MTK_STP_HDR_LEN + len, 0, MTK_STP_CRC_LEN);
+	stp->ops->xmit(stp->priv, frame,
+		       MTK_STP_HDR_LEN + len + MTK_STP_CRC_LEN);
+}
+
 int mtk_stp_send(struct mtk_stp *stp, u8 type, const u8 *data, size_t len)
 {
 	u8 seq = stp->tx_seq;
@@ -74,6 +99,10 @@ int mtk_stp_send(struct mtk_stp *stp, u8 type, const u8 *data, size_t len)
 
 	if (!len || len > MTK_STP_MAX_PAYLOAD)
 		return -EMSGSIZE;
+	if (stp->plain) {
+		stp_send_plain(stp, type, data, len);
+		return 0;
+	}
 	if (stp_in_flight(stp) >= MTK_STP_WINDOW)
 		return -EAGAIN;
 
@@ -118,17 +147,27 @@ static void stp_handle_ack(struct mtk_stp *stp, u8 ack)
 	stp->retries = 0;
 }
 
-static bool stp_header_ok(const u8 *hdr)
+static bool stp_header_ok(const struct mtk_stp *stp)
 {
+	const u8 *hdr = stp->rx_buf;
+
+	if (((hdr[1] & 0xf) << 8 | hdr[2]) > MTK_STP_MAX_PAYLOAD)
+		return false;
+	if (stp->plain)
+		return hdr[0] == STP_SYNC;
 	return (hdr[0] & STP_SYNC) &&
-	       hdr[3] == (u8)(hdr[0] + hdr[1] + hdr[2]) &&
-	       ((hdr[1] & 0xf) << 8 | hdr[2]) <= MTK_STP_MAX_PAYLOAD;
+	       hdr[3] == (u8)(hdr[0] + hdr[1] + hdr[2]);
 }
 
 static void stp_handle_frame(struct mtk_stp *stp, size_t len)
 {
 	const u8 *data = stp->rx_buf + MTK_STP_HDR_LEN;
 	u8 seq = (stp->rx_buf[0] >> 3) & STP_SEQ_MASK;
+
+	if (stp->plain) {
+		stp->ops->recv(stp->priv, stp->rx_buf[1] >> 4, data, len);
+		return;
+	}
 
 	/* A damaged frame gets no answer: the chip sends it again. */
 	if (crc16(0, data, len) != (data[len] | data[len + 1] << 8))
@@ -167,13 +206,15 @@ void mtk_stp_rx(struct mtk_stp *stp, const u8 *data, size_t count)
 		if (len) {
 			stp->rx_len = 0;
 			stp_handle_frame(stp, len);
-		} else if (!stp_header_ok(stp->rx_buf)) {
+		} else if (!stp_header_ok(stp)) {
 			/* Not a header: look for one a byte further on. */
 			stp->rx_len--;
 			memmove(stp->rx_buf, stp->rx_buf + 1, stp->rx_len);
 		} else if (!((stp->rx_buf[1] & 0xf) | stp->rx_buf[2])) {
 			stp->rx_len = 0;
-			stp_handle_ack(stp, stp->rx_buf[0] & STP_SEQ_MASK);
+			if (!stp->plain)
+				stp_handle_ack(stp, stp->rx_buf[0] &
+						    STP_SEQ_MASK);
 		}
 	}
 }

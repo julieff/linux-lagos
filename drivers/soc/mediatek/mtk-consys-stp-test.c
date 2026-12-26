@@ -229,6 +229,54 @@ static void stp_oversize(struct kunit *test)
 			0);
 }
 
+static void stp_plain_send(struct kunit *test)
+{
+	static const u8 frame[] = { 0x80, 0x40, 0x05, 0x00,
+				    0x01, 0x04, 0x01, 0x00, 0x04, 0x00, 0x00 };
+	struct stp_ctx *ctx = test->priv;
+	unsigned int i;
+
+	mtk_stp_reset_plain(&ctx->stp);
+	/* Nothing is acknowledged, so there is no window to fill. */
+	for (i = 0; i < 2 * MTK_STP_WINDOW; i++) {
+		ctx->tx_len = 0;
+		KUNIT_ASSERT_EQ(test, mtk_stp_send(&ctx->stp, MTK_STP_WMT, query,
+						   sizeof(query)), 0);
+		KUNIT_ASSERT_EQ(test, ctx->tx_len, sizeof(frame));
+		KUNIT_EXPECT_MEMEQ(test, ctx->tx, frame, sizeof(frame));
+	}
+	KUNIT_EXPECT_FALSE(test, mtk_stp_pending(&ctx->stp));
+}
+
+static void stp_plain_receive(struct kunit *test)
+{
+	static const u8 frame[] = { 0x55, 0x80, 0x40, 0x05, 0x00,
+				    0x02, 0x07, 0x01, 0x00, 0x00, 0x00, 0x00 };
+	struct stp_ctx *ctx = test->priv;
+	unsigned int i;
+
+	mtk_stp_reset_plain(&ctx->stp);
+	mtk_stp_rx(&ctx->stp, frame, 7);
+	KUNIT_EXPECT_EQ(test, ctx->rx_count, 0);
+	mtk_stp_rx(&ctx->stp, frame + 7, sizeof(frame) - 7);
+	/* The numbers stay 0: the same frame again is not a repeat. */
+	mtk_stp_rx(&ctx->stp, frame + 1, sizeof(frame) - 1);
+	KUNIT_EXPECT_EQ(test, ctx->rx_count, 2);
+	KUNIT_EXPECT_EQ(test, ctx->rx_type, MTK_STP_WMT);
+	KUNIT_ASSERT_EQ(test, ctx->rx_len, sizeof(event));
+	KUNIT_EXPECT_MEMEQ(test, ctx->rx, event, sizeof(event));
+	KUNIT_EXPECT_EQ(test, ctx->tx_len, 0);
+
+	/* Full framing starts from the beginning afterwards. */
+	mtk_stp_reset(&ctx->stp);
+	for (i = 0; i < MTK_STP_WINDOW; i++)
+		KUNIT_ASSERT_EQ(test, mtk_stp_send(&ctx->stp, MTK_STP_WMT, query,
+						   sizeof(query)), 0);
+	KUNIT_EXPECT_EQ(test, ctx->tx[0], 0x87);
+	KUNIT_EXPECT_EQ(test, mtk_stp_send(&ctx->stp, MTK_STP_WMT, query,
+					   sizeof(query)), -EAGAIN);
+}
+
 static struct kunit_case stp_cases[] = {
 	KUNIT_CASE(stp_first_frame),
 	KUNIT_CASE(stp_ack_on_receive),
@@ -239,6 +287,8 @@ static struct kunit_case stp_cases[] = {
 	KUNIT_CASE(stp_duplicate),
 	KUNIT_CASE(stp_retransmit),
 	KUNIT_CASE(stp_oversize),
+	KUNIT_CASE(stp_plain_send),
+	KUNIT_CASE(stp_plain_receive),
 	{}
 };
 

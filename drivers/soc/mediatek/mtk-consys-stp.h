@@ -37,6 +37,7 @@ struct mtk_stp_ops {
 struct mtk_stp {
 	const struct mtk_stp_ops *ops;
 	void *priv;
+	bool plain;
 
 	u8 tx_seq;	/* number of the next new frame */
 	u8 tx_acked;	/* last of our frames the chip acknowledged */
@@ -53,6 +54,11 @@ void mtk_stp_init(struct mtk_stp *stp, const struct mtk_stp_ops *ops,
 		  void *priv);
 /* Forget all sent and half-received frames and start counting afresh. */
 void mtk_stp_reset(struct mtk_stp *stp);
+/*
+ * The same, but use the plain framing the chip starts with: no sequence
+ * numbers, checksums or acknowledgements.
+ */
+void mtk_stp_reset_plain(struct mtk_stp *stp);
 /* Returns -EAGAIN while the window is full, -EMSGSIZE for a bad length. */
 int mtk_stp_send(struct mtk_stp *stp, u8 type, const u8 *data, size_t len);
 void mtk_stp_rx(struct mtk_stp *stp, const u8 *data, size_t len);

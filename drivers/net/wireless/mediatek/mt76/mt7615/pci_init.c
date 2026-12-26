@@ -132,6 +132,11 @@ void mt7615_unregister_device(struct mt7615_dev *dev)
 
 	mcu_running = mt7615_wait_for_mcu_init(dev);
 
+	/* no more sleep from here on */
+	mt7615_mutex_acquire(dev);
+	dev->pm.enable = false;
+	mt7615_mutex_release(dev);
+
 	mt7615_unregister_ext_phy(dev);
 	cancel_work_sync(&dev->reset_work);
 	mt76_unregister_device(&dev->mt76);

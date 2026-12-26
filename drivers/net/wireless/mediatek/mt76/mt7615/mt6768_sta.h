@@ -240,23 +240,29 @@ static inline void mt6768_sta_fill(struct mt6768_sta_req *req,
 	}
 }
 
-/*
- * Word 4 of a station's table entry: three bits of window size for each TID,
- * then one bit each that allows aggregates.
- */
-static inline u32 mt6768_wtbl_tx_ba(u32 w4, u8 tid, u16 size, bool enable)
+/* The firmware has agreed to receive aggregates from a peer. */
+struct mt6768_rx_addba {
+	u8 sta_idx;
+	u8 dialog_token;
+	__le16 params;
+	__le16 timeout;
+	__le16 start_seq;
+} __packed;
+
+struct mt6768_rx_delba {
+	u8 sta_idx;
+	u8 tid;
+	u8 rsv[2];
+} __packed;
+
+static inline u8 mt6768_rx_addba_tid(const struct mt6768_rx_addba *ba)
 {
-	static const u8 sizes[] = { 4, 8, 12, 24, 36, 48, 54, 64 };
-	int i = ARRAY_SIZE(sizes) - 1;
+	return le16_get_bits(ba->params, IEEE80211_ADDBA_PARAM_TID_MASK);
+}
 
-	w4 &= ~(BIT(24 + tid) | GENMASK(2, 0) << (3 * tid));
-
-	while (i >= 0 && sizes[i] > size)
-		i--;
-	if (!enable || i < 0)
-		return w4;
-
-	return w4 | BIT(24 + tid) | i << (3 * tid);
+static inline u16 mt6768_rx_addba_ssn(const struct mt6768_rx_addba *ba)
+{
+	return le16_get_bits(ba->start_seq, IEEE80211_SCTL_SEQ);
 }
 
 #endif

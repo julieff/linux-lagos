@@ -503,7 +503,7 @@ static int mt7615_mac_fill_rx(struct mt7615_dev *dev, struct sk_buff *skb)
 		status->phy_idx = phy_idx;
 	}
 
-	if (!mt7615_firmware_scan(dev) && chfreq != phy->chfreq)
+	if (!mt7615_firmware_ps(dev) && chfreq != phy->chfreq)
 		return -EINVAL;
 
 	mt7615_get_status_freq_info(dev, mphy, status, chfreq);
@@ -792,7 +792,7 @@ int mt7615_mac_write_txwi(struct mt7615_dev *dev, __le32 *txwi,
 	}
 	txwi[2] = cpu_to_le32(val);
 
-	if (!(info->flags & IEEE80211_TX_CTL_AMPDU))
+	if (!(info->flags & IEEE80211_TX_CTL_AMPDU) && !is_mt6768(dev))
 		txwi[2] |= cpu_to_le32(MT_TXD2_BA_DISABLE);
 
 	txwi[4] = 0;
@@ -2278,7 +2278,7 @@ int mt7615_mac_set_beacon_filter(struct mt7615_phy *phy,
 	bool ext_phy = phy != &dev->phy;
 	int err;
 
-	if (!mt7615_firmware_offload(dev))
+	if (!mt7615_firmware_ps(dev))
 		return -EOPNOTSUPP;
 
 	switch (vif->type) {

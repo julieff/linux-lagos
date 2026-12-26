@@ -139,6 +139,8 @@ struct mt7615_sta {
 	u8 n_rates;
 
 	u8 rate_probe;
+
+	u16 rx_ssn[IEEE80211_NUM_TIDS];	/* mt6768: from the firmware */
 };
 
 struct mt7615_vif {
@@ -427,8 +429,11 @@ static inline bool is_mt6768(struct mt7615_dev *dev)
 	return dev->consys;
 }
 
-/* MT6768's firmware scans by itself, but knows no other offload of MT7663 */
-static inline bool mt7615_firmware_scan(struct mt7615_dev *dev)
+/*
+ * MT6768's firmware scans, watches beacons and saves power by itself, but
+ * knows no other offload of MT7663
+ */
+static inline bool mt7615_firmware_ps(struct mt7615_dev *dev)
 {
 	return mt7615_firmware_offload(dev) || is_mt6768(dev);
 }

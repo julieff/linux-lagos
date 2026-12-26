@@ -21,6 +21,7 @@ description: |
 properties:
   compatible:
     enum:
+      - awinic,aw36514
       - ocs,ocp81373
       - ti,lm3643
 

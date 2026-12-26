@@ -9,6 +9,7 @@
 #include <linux/bitfield.h>
 #include <linux/bits.h>
 #include <linux/cleanup.h>
+#include <linux/delay.h>
 #include <linux/dmi.h>
 #include <linux/gpio/consumer.h>
 #include <linux/i2c.h>
@@ -120,6 +121,7 @@
 #define LM3643_DEV_ID_MASK GENMASK(5, 3)
 #define LM3643_DEV_ID 0x00
 #define OCP81373_DEV_ID 0x38
+#define AW36514_DEV_ID 0x08
 
 struct lm3643_chan {
 	u8 enable_bit;
@@ -847,6 +849,9 @@ static int lm3643_probe(struct i2c_client *client)
 	hwen = devm_gpiod_get_optional(dev, "enable", GPIOD_OUT_HIGH);
 	if (IS_ERR(hwen))
 		return dev_err_probe(dev, PTR_ERR(hwen), "failed to get enable GPIO\n");
+	/* The vendor driver of the AW36514 waits 2 ms before talking to the chip. */
+	if (hwen)
+		usleep_range(2000, 2500);
 
 	chip = devm_kzalloc(dev, sizeof(*chip), GFP_KERNEL);
 	if (!chip)
@@ -912,6 +917,7 @@ static const struct acpi_device_id lm3643_acpi_leds_match[] = {
 MODULE_DEVICE_TABLE(acpi, lm3643_acpi_leds_match);
 
 static const struct of_device_id lm3643_of_leds_match[] = {
+	{ .compatible = "awinic,aw36514", .data = (void *)AW36514_DEV_ID },
 	{ .compatible = "ocs,ocp81373", .data = (void *)OCP81373_DEV_ID },
 	{ .compatible = "ti,lm3643", .data = (void *)LM3643_DEV_ID },
 	{ },

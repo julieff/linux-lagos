@@ -521,7 +521,7 @@ static void mt7615_configure_filter(struct ieee80211_hw *hw,
 			   MT_WF_RFCR_DROP_UNWANTED_CTL |
 			   MT_WF_RFCR_DROP_STBC_MULTI);
 
-	if (phy->n_beacon_vif || !mt7615_firmware_offload(dev))
+	if (phy->n_beacon_vif || !mt7615_firmware_ps(dev))
 		phy->rxfilter &= ~MT_WF_RFCR_DROP_OTHER_BEACON;
 
 	MT76_FILTER(OTHER_BSS, MT_WF_RFCR_DROP_OTHER_TIM |
@@ -823,6 +823,15 @@ mt7615_ampdu_action(struct ieee80211_hw *hw, struct ieee80211_vif *vif,
 
 	if (!txq)
 		return -EINVAL;
+
+	if (is_mt6768(dev)) {
+		/* the firmware decides when to send aggregates */
+		if (action == IEEE80211_AMPDU_TX_START)
+			return -EOPNOTSUPP;
+
+		if (action == IEEE80211_AMPDU_RX_START)
+			ssn = READ_ONCE(msta->rx_ssn[tid]);
+	}
 
 	mtxq = (struct mt76_txq *)txq->drv_priv;
 
@@ -1175,7 +1184,7 @@ mt7615_hw_scan(struct ieee80211_hw *hw, struct ieee80211_vif *vif,
 	int err;
 
 	/* fall-back to sw-scan */
-	if (!mt7615_firmware_scan(dev))
+	if (!mt7615_firmware_ps(dev))
 		return 1;
 
 	mt7615_mutex_acquire(dev);

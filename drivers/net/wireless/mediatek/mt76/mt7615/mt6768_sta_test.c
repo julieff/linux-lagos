@@ -209,19 +209,16 @@ static void bss_20mhz(struct kunit *test)
 	KUNIT_EXPECT_EQ(test, req.chan.vht_center1, 0);
 }
 
-/* 0x01000007 is what the firmware itself writes for 64 frames on TID 0 */
-static void wtbl_tx_ba(struct kunit *test)
+/* What the firmware tells when a peer has begun to send aggregates */
+static void rx_addba(struct kunit *test)
 {
-	KUNIT_EXPECT_EQ(test, mt6768_wtbl_tx_ba(0, 0, 64, true), 0x01000007);
-	KUNIT_EXPECT_EQ(test, mt6768_wtbl_tx_ba(0x01000007, 7, 8, true),
-			0x81200007);
-	KUNIT_EXPECT_EQ(test, mt6768_wtbl_tx_ba(0x81200007, 0, 64, false),
-			0x80200000);
-	/* never more than the peer has agreed to */
-	KUNIT_EXPECT_EQ(test, mt6768_wtbl_tx_ba(0, 0, 63, true), 0x01000006);
-	KUNIT_EXPECT_EQ(test, mt6768_wtbl_tx_ba(0, 0, 256, true), 0x01000007);
-	/* too small for the hardware: no aggregates */
-	KUNIT_EXPECT_EQ(test, mt6768_wtbl_tx_ba(0, 0, 2, true), 0);
+	static const u8 event[] = { 3, 0x15, 0x16, 0x10, 0, 0, 0x30, 0x12 };
+	const struct mt6768_rx_addba *ba = (const void *)event;
+
+	KUNIT_EXPECT_EQ(test, sizeof(*ba), sizeof(event));
+	KUNIT_EXPECT_EQ(test, ba->sta_idx, 3);
+	KUNIT_EXPECT_EQ(test, mt6768_rx_addba_tid(ba), 5);
+	KUNIT_EXPECT_EQ(test, mt6768_rx_addba_ssn(ba), 0x123);
 }
 
 static struct kunit_case mt6768_sta_cases[] = {
@@ -233,7 +230,7 @@ static struct kunit_case mt6768_sta_cases[] = {
 	KUNIT_CASE(bss_layout),
 	KUNIT_CASE(bss_80mhz),
 	KUNIT_CASE(bss_20mhz),
-	KUNIT_CASE(wtbl_tx_ba),
+	KUNIT_CASE(rx_addba),
 	{}
 };
 

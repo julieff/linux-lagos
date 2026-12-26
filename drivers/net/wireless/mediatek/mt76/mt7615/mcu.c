@@ -6,6 +6,7 @@
  */
 
 #include <linux/firmware.h>
+#include <linux/iopoll.h>
 #include "mt7615.h"
 #include "mcu.h"
 #include "mac.h"
@@ -580,6 +581,51 @@ mt7615_mcu_debug_msg_event(struct mt7615_dev *dev, struct sk_buff *skb)
 			   msg->content);
 }
 
+/*
+ * This firmware answers requests for aggregation by itself. mac80211 has to
+ * know, for the received packets to be put in order.
+ */
+static void
+mt6768_mcu_rx_ba_event(struct mt7615_dev *dev, struct sk_buff *skb, bool start)
+{
+	const struct mt6768_rx_addba *addba;
+	const struct mt6768_rx_delba *delba;
+	struct ieee80211_vif *vif;
+	struct ieee80211_sta *sta;
+	struct mt76_wcid *wcid;
+	struct mt7615_sta *msta;
+	u8 tid;
+
+	skb_pull(skb, sizeof(struct mt7615_mcu_rxd));
+	if (skb->len < (start ? sizeof(*addba) : sizeof(*delba)))
+		return;
+
+	addba = (const void *)skb->data;
+	delba = (const void *)skb->data;
+	tid = start ? mt6768_rx_addba_tid(addba) : delba->tid;
+	if (tid >= IEEE80211_NUM_TIDS)
+		return;
+
+	rcu_read_lock();
+
+	/* the first field of both events */
+	wcid = mt76_wcid_ptr(dev, addba->sta_idx);
+	sta = wcid ? wcid_to_sta(wcid) : NULL;
+	if (!sta)
+		goto out;
+
+	msta = container_of(wcid, struct mt7615_sta, wcid);
+	vif = container_of((void *)msta->vif, struct ieee80211_vif, drv_priv);
+	if (start) {
+		WRITE_ONCE(msta->rx_ssn[tid], mt6768_rx_addba_ssn(addba));
+		ieee80211_start_rx_ba_session_offl(vif, sta->addr, tid);
+	} else {
+		ieee80211_stop_rx_ba_session_offl(vif, sta->addr, tid);
+	}
+out:
+	rcu_read_unlock();
+}
+
 static void
 mt7615_mcu_rx_unsolicited_event(struct mt7615_dev *dev, struct sk_buff *skb)
 {
@@ -601,6 +647,12 @@ mt7615_mcu_rx_unsolicited_event(struct mt7615_dev *dev, struct sk_buff *skb)
 		return;
 	case MCU_EVENT_BSS_ABSENCE:
 		mt7615_mcu_bss_event(dev, skb);
+		break;
+	case MCU_EVENT_RX_ADDBA:
+	case MCU_EVENT_RX_DELBA:
+		if (is_mt6768(dev))
+			mt6768_mcu_rx_ba_event(dev, skb,
+					       rxd->eid == MCU_EVENT_RX_ADDBA);
 		break;
 	case MCU_EVENT_DBG_MSG:
 		mt7615_mcu_debug_msg_event(dev, skb);
@@ -1084,35 +1136,11 @@ static const struct mt7615_mcu_ops sta_update_ops = {
 };
 
 static int
-mt6768_mcu_tx_ba(struct mt7615_dev *dev, struct ieee80211_ampdu_params *params,
-		 bool enable)
-{
-	struct mt7615_sta *msta = (struct mt7615_sta *)params->sta->drv_priv;
-	u32 addr = mt7615_mac_wtbl_addr(dev, msta->wcid.idx) + 4 * 4;
-
-	/* no command does this: the firmware expects to run the session */
-	mt76_wr(dev, addr, mt6768_wtbl_tx_ba(mt76_rr(dev, addr), params->tid,
-					     params->buf_size, enable));
-
-	return 0;
-}
-
-static int
 mt6768_mcu_rx_ba(struct mt7615_dev *dev, struct ieee80211_ampdu_params *params,
 		 bool enable)
 {
-	struct mt7615_sta *msta = (struct mt7615_sta *)params->sta->drv_priv;
-	struct sk_buff *skb;
-
-	skb = mt76_connac_mcu_alloc_sta_req(&dev->mt76, &msta->vif->mt76,
-					    &msta->wcid);
-	if (IS_ERR(skb))
-		return PTR_ERR(skb);
-
-	mt76_connac_mcu_sta_ba_tlv(skb, params, enable, false);
-
-	return mt76_mcu_skb_send_msg(&dev->mt76, skb,
-				     MCU_EXT_CMD(STA_REC_UPDATE), true);
+	/* it was the firmware that has made the agreement */
+	return 0;
 }
 
 static int
@@ -1225,7 +1253,7 @@ mt6768_mcu_add_sta(struct mt7615_phy *phy, struct ieee80211_vif *vif,
 		.rcpi = 110, /* -55 dBm, until the firmware has measured */
 		.rts_policy = MT6768_STA_RTS_LEGACY,
 		.tx_sgi = 1,
-		/* no tx_ampdu: the firmware must not start sessions as well */
+		.tx_ampdu = 1,
 		.rx_ampdu = 1,
 		.tx_ba_size = 64,
 		.rx_ba_size = 64,
@@ -1258,6 +1286,93 @@ mt6768_mcu_add_sta(struct mt7615_phy *phy, struct ieee80211_vif *vif,
 }
 
 /*
+ * On its own the firmware switches the MAC off whenever it sees no use for
+ * it. The registers then read 0, and what is written to them is lost.
+ */
+static int mt6768_mcu_full_power(struct mt7615_dev *dev)
+{
+	u32 val;
+	int err;
+
+	err = mt76_connac_mcu_set_deep_sleep(&dev->mt76, false);
+	if (err)
+		return err;
+
+	/* the driver's settings are never 0 here */
+	return read_poll_timeout(mt76_rr, val, val, 100, 100 * USEC_PER_MSEC,
+				 false, dev, MT_AGG_ACR(0));
+}
+
+static int mt6768_mcu_drv_pmctrl(struct mt7615_dev *dev)
+{
+	struct mt76_phy *mphy = &dev->mt76.phy;
+	struct mt76_connac_pm *pm = &dev->pm;
+	u32 val;
+	int err = 0;
+
+	mutex_lock(&pm->mutex);
+
+	if (!test_bit(MT76_STATE_PM, &mphy->state))
+		goto out;
+
+	mt76_wr(dev, MT_CONN_HIF_ON_LPCTL, MT_CFG_LPCR_HOST_DRV_OWN);
+	err = read_poll_timeout(mt76_rr, val, !(val & MT_CFG_LPCR_HOST_FW_OWN),
+				100, USEC_PER_SEC, false, dev,
+				MT_CONN_HIF_ON_LPCTL);
+	if (!err)
+		err = mt6768_mcu_full_power(dev);
+	if (err) {
+		dev_err(dev->mt76.dev, "driver own failed\n");
+		goto out;
+	}
+
+	clear_bit(MT76_STATE_PM, &mphy->state);
+
+	pm->stats.last_wake_event = jiffies;
+	pm->stats.doze_time += pm->stats.last_wake_event -
+			       pm->stats.last_doze_event;
+out:
+	mutex_unlock(&pm->mutex);
+
+	return err;
+}
+
+static int mt6768_mcu_fw_pmctrl(struct mt7615_dev *dev)
+{
+	struct mt76_queue *q = dev->mt76.q_mcu[MT_MCUQ_WM];
+	struct mt76_phy *mphy = &dev->mt76.phy;
+	struct mt76_connac_pm *pm = &dev->pm;
+	u32 val;
+	int err = 0;
+
+	mutex_lock(&pm->mutex);
+
+	if (mt76_connac_skip_fw_pmctrl(mphy, pm))
+		goto out;
+
+	/* the chip has to fetch the command before it goes to sleep */
+	err = mt76_connac_mcu_set_deep_sleep(&dev->mt76, true);
+	if (!err)
+		err = readl_poll_timeout(&q->regs->dma_idx, val,
+					 val == readl(&q->regs->cpu_idx), 20,
+					 20 * USEC_PER_MSEC);
+	if (err) {
+		clear_bit(MT76_STATE_PM, &mphy->state);
+		goto out;
+	}
+
+	mt76_wr(dev, MT_CONN_HIF_ON_LPCTL, MT_CFG_LPCR_HOST_FW_OWN);
+
+	pm->stats.last_doze_event = jiffies;
+	pm->stats.awake_time += pm->stats.last_doze_event -
+				pm->stats.last_wake_event;
+out:
+	mutex_unlock(&pm->mutex);
+
+	return err;
+}
+
+/*
  * This firmware rejects WTBL_UPDATE and misreads a table inside of
  * STA_REC_UPDATE. It writes the station table by itself.
  */
@@ -1266,11 +1381,10 @@ static const struct mt7615_mcu_ops mt6768_update_ops = {
 	.set_pm_state = mt7615_mcu_ctrl_pm_state,
 	.add_dev_info = mt6768_mcu_add_dev,
 	.add_bss_info = mt6768_mcu_add_bss,
-	.add_tx_ba = mt6768_mcu_tx_ba,
 	.add_rx_ba = mt6768_mcu_rx_ba,
 	.sta_add = mt6768_mcu_add_sta,
-	.set_drv_ctrl = mt7615_mcu_drv_pmctrl,
-	.set_fw_ctrl = mt7615_mcu_fw_pmctrl,
+	.set_drv_ctrl = mt6768_mcu_drv_pmctrl,
+	.set_fw_ctrl = mt6768_mcu_fw_pmctrl,
 	.set_sta_decap_offload = mt6768_mcu_sta_decap,
 };
 
@@ -2093,10 +2207,12 @@ void mt7615_mcu_exit(struct mt7615_dev *dev)
 		if (!mt76_poll_msec(dev, MT_CONN_ON_MISC,
 				    MT_TOP_MISC2_FW_N9_RDY, 0, 1000))
 			dev_warn(dev->mt76.dev, "Firmware did not stop\n");
+		/* no one is left to take commands */
+		mt7615_mcu_fw_pmctrl(dev);
 	} else {
 		mt7615_mcu_restart(&dev->mt76);
+		mt7615_mcu_set_fw_ctrl(dev);
 	}
-	mt7615_mcu_set_fw_ctrl(dev);
 	skb_queue_purge(&dev->mt76.mcu.res_q);
 }
 EXPORT_SYMBOL_GPL(mt7615_mcu_exit);

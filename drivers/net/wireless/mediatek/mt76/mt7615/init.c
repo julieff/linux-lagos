@@ -119,7 +119,11 @@ mt7615_init_mac_chain(struct mt7615_dev *dev, int chain)
 		FIELD_PREP(MT_AGG_ARxCR_LIMIT(7), MT7615_RATE_RETRY - 1));
 
 	mt76_clear(dev, MT_DMA_RCFR0(chain), MT_DMA_RCFR0_MCU_RX_TDLS);
-	if (!mt7615_firmware_offload(dev)) {
+	/*
+	 * To save power, MT6768's firmware has to see the beacons. It passes
+	 * on the management frames that concern the host.
+	 */
+	if (!mt7615_firmware_ps(dev)) {
 		u32 mask, set;
 
 		mask = MT_DMA_RCFR0_MCU_RX_MGMT |
@@ -195,10 +199,12 @@ mt7615_check_offload_capability(struct mt7615_dev *dev)
 	struct ieee80211_hw *hw = mt76_hw(dev);
 	struct wiphy *wiphy = hw->wiphy;
 
-	if (mt7615_firmware_offload(dev)) {
+	if (mt7615_firmware_ps(dev)) {
 		ieee80211_hw_set(hw, SUPPORTS_PS);
 		ieee80211_hw_set(hw, SUPPORTS_DYNAMIC_PS);
+	}
 
+	if (mt7615_firmware_offload(dev)) {
 		wiphy->flags &= ~WIPHY_FLAG_4ADDR_STATION;
 		wiphy->features |= NL80211_FEATURE_SCHED_SCAN_RANDOM_MAC_ADDR |
 				   NL80211_FEATURE_SCAN_RANDOM_MAC_ADDR |
@@ -340,16 +346,20 @@ EXPORT_SYMBOL_GPL(mt7615_init_txpower);
 void mt7615_init_work(struct mt7615_dev *dev)
 {
 	mt7615_mcu_set_eeprom(dev);
-	/*
-	 * This firmware puts the MAC to sleep whenever it sees no use for it.
-	 * Its registers then read 0, and what is written to them is lost.
-	 */
+	/* until the chip is handed over for the first time */
 	if (is_mt6768(dev))
 		mt76_connac_mcu_set_deep_sleep(&dev->mt76, false);
 	mt7615_mac_init(dev);
 	mt7615_phy_init(dev);
 	mt76_connac_mcu_del_wtbl_all(&dev->mt76);
 	mt7615_check_offload_capability(dev);
+
+	if (is_mt6768(dev)) {
+		mt7615_mutex_acquire(dev);
+		dev->pm.stats.last_wake_event = jiffies;
+		dev->pm.enable = true;
+		mt7615_mutex_release(dev);
+	}
 }
 EXPORT_SYMBOL_GPL(mt7615_init_work);
 

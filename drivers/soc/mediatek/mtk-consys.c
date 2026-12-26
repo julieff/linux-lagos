@@ -23,6 +23,7 @@
 #include <linux/pm_wakeup.h>
 #include <linux/seq_file.h>
 #include <linux/serdev.h>
+#include <linux/slab.h>
 #include <linux/soc/mediatek/mtk-consys.h>
 #include <linux/unaligned.h>
 
@@ -855,6 +856,36 @@ static void consys_free_fifo(void *fifo)
 	kfifo_free((struct kfifo *)fifo);
 }
 
+static void consys_bt_release(struct device *dev)
+{
+	kfree(to_auxiliary_dev(dev));
+}
+
+/*
+ * Not with auxiliary_device_create(): that hands on the chip's device tree
+ * node, and with it the power domain, which would then never be switched off.
+ */
+static struct auxiliary_device *consys_create_bt(struct mtk_consys *cs)
+{
+	struct auxiliary_device *adev = kzalloc_obj(*adev);
+
+	if (!adev)
+		return NULL;
+	adev->name = "bt";
+	adev->dev.parent = cs->dev;
+	adev->dev.platform_data = cs;
+	adev->dev.release = consys_bt_release;
+	if (auxiliary_device_init(adev)) {
+		kfree(adev);
+		return NULL;
+	}
+	if (auxiliary_device_add(adev)) {
+		auxiliary_device_uninit(adev);
+		return NULL;
+	}
+	return adev;
+}
+
 static void consys_unregister(struct mtk_consys *cs)
 {
 	/* Waits for writers: none may start the chip afterwards. */
@@ -909,7 +940,7 @@ static int mtk_consys_probe(struct serdev_device *serdev)
 	consys_debugfs_create(cs);
 
 	/* For the Bluetooth driver, which has no hardware of its own */
-	cs->bt_adev = auxiliary_device_create(dev, KBUILD_MODNAME, "bt", cs, 0);
+	cs->bt_adev = consys_create_bt(cs);
 	if (!cs->bt_adev) {
 		consys_unregister(cs);
 		return -ENODEV;

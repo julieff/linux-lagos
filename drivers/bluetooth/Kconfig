@@ -427,6 +427,27 @@ config BT_MTKUART
 	  Say Y here to compile support for MediaTek Bluetooth UART devices
 	  into the kernel or say M to compile it as module (btmtkuart).
 
+config BT_MTKCONSYS
+	tristate "MediaTek MT6768 built-in Bluetooth"
+	depends on MTK_CONSYS
+	depends on USB || !BT_HCIBTUSB_MTK
+	select BT_MTK
+	help
+	  Bluetooth of the connectivity chip built into MediaTek MT6768 SoCs.
+	  The controller has no address of its own: it has to be set before
+	  the first use, through the Bluetooth management interface.
+
+	  Say Y here to compile it into the kernel or say M to compile it as
+	  a module (btmtkconsys).
+
+config BT_MTKCONSYS_KUNIT_TEST
+	tristate "KUnit tests for MediaTek MT6768 Bluetooth" if !KUNIT_ALL_TESTS
+	depends on KUNIT
+	default KUNIT_ALL_TESTS
+	help
+	  Tests for the corrections this driver makes to the controller's
+	  events. If unsure, say N.
+
 config BT_QCOMSMD
 	tristate "Qualcomm SMD based HCI support"
 	depends on RPMSG || (COMPILE_TEST && RPMSG=n)

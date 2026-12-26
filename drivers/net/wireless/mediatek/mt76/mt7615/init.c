@@ -336,6 +336,12 @@ EXPORT_SYMBOL_GPL(mt7615_init_txpower);
 void mt7615_init_work(struct mt7615_dev *dev)
 {
 	mt7615_mcu_set_eeprom(dev);
+	/*
+	 * This firmware puts the MAC to sleep whenever it sees no use for it.
+	 * Its registers then read 0, and what is written to them is lost.
+	 */
+	if (is_mt6768(dev))
+		mt76_connac_mcu_set_deep_sleep(&dev->mt76, false);
 	mt7615_mac_init(dev);
 	mt7615_phy_init(dev);
 	mt76_connac_mcu_del_wtbl_all(&dev->mt76);

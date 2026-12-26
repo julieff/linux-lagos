@@ -126,6 +126,13 @@ static void mt7615_irq_tasklet(struct tasklet_struct *t)
 	if (!mcu_int)
 		return;
 
+	/* mt6768.c starts the whole chip again; the rest can wait */
+	if (is_mt6768(dev)) {
+		if (mcu_int & MT_MCU_CMD_STOP_PDMA)
+			mt6768_mcu_failed(dev);
+		return;
+	}
+
 	dev->reset_state = mcu_int;
 	queue_work(dev->mt76.wq, &dev->reset_work);
 	wake_up(&dev->reset_wait);

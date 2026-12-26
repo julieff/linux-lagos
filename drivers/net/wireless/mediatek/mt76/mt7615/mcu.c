@@ -142,15 +142,27 @@ void mt7615_mcu_fill_msg(struct mt7615_dev *dev, struct sk_buff *skb,
 }
 EXPORT_SYMBOL_GPL(mt7615_mcu_fill_msg);
 
+/* Until the chip has been started again it gets no more commands. */
+void mt6768_mcu_failed(struct mt7615_dev *dev)
+{
+	atomic_set(&dev->mt76.bus_hung, true);
+	queue_work(dev->mt76.wq, &dev->reset_work);
+}
+EXPORT_SYMBOL_GPL(mt6768_mcu_failed);
+
 int mt7615_mcu_parse_response(struct mt76_dev *mdev, int cmd,
 			      struct sk_buff *skb, int seq)
 {
+	struct mt7615_dev *dev = container_of(mdev, struct mt7615_dev, mt76);
 	struct mt7615_mcu_rxd *rxd;
 	int ret = 0;
 
 	if (!skb) {
 		dev_err(mdev->dev, "Message %08x (seq %d) timeout\n",
 			cmd, seq);
+		if (is_mt6768(dev) &&
+		    !test_bit(MT76_MCU_RESET, &dev->mphy.state))
+			mt6768_mcu_failed(dev);
 		return -ETIMEDOUT;
 	}
 
@@ -1324,6 +1336,7 @@ static int mt6768_mcu_drv_pmctrl(struct mt7615_dev *dev)
 		err = mt6768_mcu_full_power(dev);
 	if (err) {
 		dev_err(dev->mt76.dev, "driver own failed\n");
+		mt6768_mcu_failed(dev);
 		goto out;
 	}
 
@@ -1356,9 +1369,10 @@ static int mt6768_mcu_fw_pmctrl(struct mt7615_dev *dev)
 	if (!err)
 		err = readl_poll_timeout(&q->regs->dma_idx, val,
 					 val == readl(&q->regs->cpu_idx), 20,
-					 20 * USEC_PER_MSEC);
+					 USEC_PER_SEC);
 	if (err) {
 		clear_bit(MT76_STATE_PM, &mphy->state);
+		mt6768_mcu_failed(dev);
 		goto out;
 	}
 

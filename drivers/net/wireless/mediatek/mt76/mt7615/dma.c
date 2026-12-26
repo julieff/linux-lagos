@@ -253,14 +253,8 @@ void mt7615_dma_start(struct mt7615_dev *dev)
 			 MT_PDMA_APSRC_ACK_LOCK_SLPPROT);
 }
 
-int mt7615_dma_init(struct mt7615_dev *dev)
+static void mt7615_dma_config(struct mt7615_dev *dev)
 {
-	int rx_ring_size = MT7615_RX_RING_SIZE;
-	u32 mask;
-	int ret;
-
-	mt76_dma_attach(&dev->mt76);
-
 	mt76_wr(dev, MT_WPDMA_GLO_CFG,
 		MT_WPDMA_GLO_CFG_TX_WRITEBACK_DONE |
 		MT_WPDMA_GLO_CFG_FIFO_LITTLE_ENDIAN |
@@ -292,6 +286,28 @@ int mt7615_dma_init(struct mt7615_dev *dev)
 	}
 
 	mt76_wr(dev, MT_WPDMA_RST_IDX, ~0);
+}
+
+static void mt7615_dma_irq_enable(struct mt7615_dev *dev)
+{
+	u32 mask = MT_INT_RX_DONE_ALL | mt7615_tx_mcu_int_mask(dev);
+
+	if (is_mt7663(&dev->mt76))
+		mask |= MT7663_INT_MCU_CMD;
+	else
+		mask |= MT_INT_MCU_CMD;
+
+	mt76_connac_irq_enable(&dev->mt76, mask);
+}
+
+int mt7615_dma_init(struct mt7615_dev *dev)
+{
+	int rx_ring_size = MT7615_RX_RING_SIZE;
+	int ret;
+
+	mt76_dma_attach(&dev->mt76);
+
+	mt7615_dma_config(dev);
 
 	ret = mt7615_init_tx_queues(dev);
 	if (ret)
@@ -327,19 +343,27 @@ int mt7615_dma_init(struct mt7615_dev *dev)
 		  MT_WPDMA_GLO_CFG_RX_DMA_BUSY, 0, 1000);
 
 	/* enable interrupts for TX/RX rings */
-
-	mask = MT_INT_RX_DONE_ALL | mt7615_tx_mcu_int_mask(dev);
-	if (is_mt7663(&dev->mt76))
-	    mask |= MT7663_INT_MCU_CMD;
-	else
-	    mask |= MT_INT_MCU_CMD;
-
-	mt76_connac_irq_enable(&dev->mt76, mask);
+	mt7615_dma_irq_enable(dev);
 
 	mt7615_dma_start(dev);
 
 	return 0;
 }
+
+/* The chip was without power: set everything up again, with empty queues. */
+void mt7615_dma_restart(struct mt7615_dev *dev)
+{
+	mt7615_dma_config(dev);
+	mt76_wr(dev, MT_DELAY_INT_CFG, 0);
+	mt7615_dma_reset(dev);
+
+	mt7615_tx_token_put(dev);
+	idr_init(&dev->mt76.token);
+	dev->mt76.token_count = 0;
+
+	mt7615_dma_irq_enable(dev);
+}
+EXPORT_SYMBOL_GPL(mt7615_dma_restart);
 
 void mt7615_dma_cleanup(struct mt7615_dev *dev)
 {

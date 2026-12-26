@@ -252,6 +252,7 @@ struct mt7615_mcu_ops {
 struct mt7615_consys {
 	void __iomem *mem;
 	size_t size;
+	work_func_t restart;
 };
 
 struct mt7615_dev {
@@ -271,6 +272,9 @@ struct mt7615_dev {
 	struct regmap *infracfg;
 	const u32 *reg_map;
 	const struct mt7615_consys *consys;
+	u32 tx_free_events;
+	u32 tx_free_seen;
+	u8 tx_stuck;
 
 	struct work_struct mcu_work;
 
@@ -480,6 +484,8 @@ mt7615_get_macwork_timeout(struct mt7615_dev *dev)
 }
 
 void mt7615_dma_reset(struct mt7615_dev *dev);
+void mt7615_dma_restart(struct mt7615_dev *dev);
+void mt6768_mcu_failed(struct mt7615_dev *dev);
 void mt7615_scan_work(struct work_struct *work);
 void mt6768_scan_rest_work(struct wiphy *wiphy, struct wiphy_work *work);
 void mt7615_roc_work(struct work_struct *work);

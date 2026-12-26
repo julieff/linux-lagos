@@ -6,6 +6,7 @@
 
 /dts-v1/;
 #include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/leds/common.h>
 #include <dt-bindings/usb/pd.h>
 #include "mt6768.dtsi"
 #include "mt6358.dtsi"
@@ -301,6 +302,33 @@
 	pinctrl-0 = <&i2c0_pins>;
 	pinctrl-names = "default";
 	status = "okay";
+
+	/* The camera light, an AW36514 (ID 0x0a). Stock drives both outputs together. */
+	led-controller@63 {
+		compatible = "awinic,aw36514";
+		reg = <0x63>;
+		enable-gpios = <&pio 152 GPIO_ACTIVE_HIGH>;
+		pinctrl-0 = <&flash_led_pins>;
+		pinctrl-names = "default";
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		led@0 {
+			reg = <0>;
+			led-sources = <0>, <1>;
+			function = LED_FUNCTION_FLASH;
+			color = <LED_COLOR_ID_WHITE>;
+			/*
+			 * The driver counts in the LM3643's 1.4 mA steps, but the
+			 * vendor driver gives 1.96 mA for this family. This is
+			 * step 0x28, stock's brightest torch: about 2 x 79 mA.
+			 */
+			led-max-microamp = <113954>;
+			/* Only as a torch: strobes stay at the lowest step. */
+			flash-max-microamp = <21800>;
+			flash-max-timeout-us = <10000>;
+		};
+	};
 };
 
 /* The USB-C port controller, an AW35615: a FUSB302 work-alike (ID 0x9a). */
@@ -877,6 +905,13 @@
 				 <PINMUX_GPIO83__FUNC_SCL0>;
 			bias-pull-up;
 			input-enable;
+		};
+	};
+
+	flash_led_pins: flash-led-pins {
+		pins-en {
+			pinmux = <PINMUX_GPIO152__FUNC_GPIO152>;
+			bias-disable;
 		};
 	};
 

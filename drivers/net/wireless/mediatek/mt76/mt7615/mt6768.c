@@ -27,6 +27,7 @@ struct mt6768_wmac {
 	int irq;
 
 	bool suspended;			/* the queues are stopped for it */
+	const struct mt76_bus_ops *bus;	/* while they stay so after it */
 
 	struct mutex lock;		/* the next two */
 	struct mt7615_dev *mt7615;	/* NULL while there is none to restart */
@@ -298,8 +299,8 @@ static void mt6768_wmac_restart(struct work_struct *work)
 	int err;
 
 	/* Another run may have taken care of it already. */
-	if (!atomic_read(&dev->mt76.bus_hung) ||
-	    dev->mt76.bus == &mt6768_off_bus_ops)
+	if (!dev->mcu_pretend && (!atomic_read(&dev->mt76.bus_hung) ||
+				  dev->mt76.bus == &mt6768_off_bus_ops))
 		return;
 
 	dev_warn(wmac->dev, "no answer, restarting the chip\n");
@@ -311,6 +312,8 @@ static void mt6768_wmac_restart(struct work_struct *work)
 
 	wiphy_lock(hw->wiphy);
 	ieee80211_stop_queues(hw);
+	atomic_set(&dev->mt76.bus_hung, true);
+	dev->mcu_pretend = false;
 
 	dev->pm.enable = false;
 	dev->pm.suspended = true;
@@ -328,7 +331,12 @@ static void mt6768_wmac_restart(struct work_struct *work)
 
 	/* lock/unlock all queues to ensure that no tx is pending */
 	mt76_txq_schedule_all(&dev->mphy);
-	mt6768_wmac_stop_all(dev, wmac);
+	if (wmac->suspended) {
+		wmac->suspended = false;
+		dev->mt76.bus = wmac->bus;
+	} else {
+		mt6768_wmac_stop_all(dev, wmac);
+	}
 
 	do {
 		if (mt6768_wmac_too_many(wmac)) {
@@ -428,6 +436,10 @@ static void mt6768_wmac_remove(struct platform_device *pdev)
 	struct mt6768_wmac *wmac = container_of(dev->consys, struct mt6768_wmac,
 						shared);
 
+	/* right after system sleep its queues may still be stopped */
+	if (dev->mcu_pretend)
+		flush_work(&dev->reset_work);
+
 	scoped_guard(mutex, &wmac->lock)
 		wmac->mt7615 = NULL;
 
@@ -440,8 +452,23 @@ static void mt6768_wmac_remove(struct platform_device *pdev)
 static void mt6768_wmac_allow_restart(struct mt7615_dev *dev)
 {
 	enable_work(&dev->reset_work);
-	if (atomic_read(&dev->mt76.bus_hung))
-		queue_work(dev->mt76.wq, &dev->reset_work);
+	if (dev->mcu_pretend || atomic_read(&dev->mt76.bus_hung))
+		queue_work(system_freezable_wq, &dev->reset_work);
+}
+
+/*
+ * The chip cannot be restarted before the system is awake, but mac80211 sets it
+ * up earlier. Let it, without a chip: after the restart it does so again.
+ */
+static void mt6768_wmac_pretend(struct mt7615_dev *dev,
+				struct mt6768_wmac *wmac)
+{
+	wmac->bus = dev->mt76.bus;
+	dev->mt76.bus = &mt6768_off_bus_ops;
+	clear_bit(MT76_STATE_PM, &dev->mphy.state);
+	set_bit(MT76_MCU_RESET, &dev->mphy.state);
+	dev->mcu_pretend = true;
+	atomic_set(&dev->mt76.bus_hung, false);
 }
 
 /* By now mac80211 has disconnected; it sets everything up again afterwards. */
@@ -452,14 +479,19 @@ static int mt6768_wmac_suspend(struct device *device)
 						shared);
 	int err, left;
 
-	flush_work(&dev->reset_work);
-	if (!mt7615_wait_for_mcu_init(dev))
-		return 0;
-
 	/* The queues can be stopped only once. */
 	disable_work_sync(&dev->reset_work);
+	if (wmac->suspended || !mt7615_wait_for_mcu_init(dev))
+		return 0;
+
 	dev->pm.suspended = true;
 	cancel_delayed_work_sync(&dev->pm.ps_work);
+
+	if (atomic_read(&dev->mt76.bus_hung)) {
+		mt6768_wmac_stop_queues(dev, wmac);
+		wmac->suspended = true;
+		return 0;
+	}
 
 	err = mt7615_mcu_set_drv_ctrl(dev);
 	if (err)
@@ -491,17 +523,18 @@ static int mt6768_wmac_resume(struct device *device)
 	struct mt6768_wmac *wmac = container_of(dev->consys, struct mt6768_wmac,
 						shared);
 
-	if (!wmac->suspended)
-		return 0;
-	wmac->suspended = false;
+	if (wmac->suspended && !dev->mcu_pretend) {
+		if (atomic_read(&dev->mt76.bus_hung) ||
+		    mt7615_mcu_set_drv_ctrl(dev)) {
+			mt6768_wmac_pretend(dev, wmac);
+		} else {
+			wmac->suspended = false;
+			mt6768_wmac_start_queues(dev, wmac);
+			dev->pm.suspended = false;
+		}
+	}
 
-	mt7615_mcu_set_drv_ctrl(dev);
-	mt6768_wmac_start_queues(dev, wmac);
-	dev->pm.suspended = false;
-
-	/* mac80211 must find it ready. */
 	mt6768_wmac_allow_restart(dev);
-	flush_work(&dev->reset_work);
 	return 0;
 }
 

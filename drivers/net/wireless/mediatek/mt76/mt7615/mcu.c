@@ -668,7 +668,8 @@ mt7615_mcu_rx_unsolicited_event(struct mt7615_dev *dev, struct sk_buff *skb)
 					       rxd->eid == MCU_EVENT_RX_ADDBA);
 		break;
 	case MCU_EVENT_DBG_MSG:
-		mt7615_mcu_debug_msg_event(dev, skb);
+		if (is_mt6768(dev))
+			mt7615_mcu_debug_msg_event(dev, skb);
 		break;
 	case MCU_EVENT_COREDUMP:
 		mt76_connac_mcu_coredump_event(&dev->mt76, skb,
@@ -1371,6 +1372,7 @@ static int mt6768_mcu_fw_pmctrl(struct mt7615_dev *dev)
 					 val == readl(&q->regs->cpu_idx), 20,
 					 USEC_PER_SEC);
 	if (err) {
+		dev_err(dev->mt76.dev, "firmware own failed\n");
 		clear_bit(MT76_STATE_PM, &mphy->state);
 		mt6768_mcu_failed(dev);
 		goto out;

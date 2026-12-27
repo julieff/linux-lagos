@@ -1550,7 +1550,10 @@ mt7615_mac_tx_free_token(struct mt7615_dev *dev, u16 token)
 	struct mt76_txwi_cache *txwi;
 
 	trace_mac_tx_free(dev, token);
-	txwi = mt76_token_put(mdev, token);
+	if (is_mt6768(dev))
+		txwi = mt76_token_release(mdev, token, NULL);
+	else
+		txwi = mt76_token_put(mdev, token);
 	if (!txwi)
 		return;
 
@@ -2046,6 +2049,31 @@ void mt7615_pm_wake_work(struct work_struct *work)
 	wake_up(&dev->pm.wait);
 }
 
+/*
+ * A firmware that hangs does not say so. But then it reports none of the
+ * frames that it was given. Called several times a second while there are any;
+ * after a longer break the time starts again.
+ */
+static void mt6768_mac_check_tx(struct mt7615_dev *dev)
+{
+	bool pause = time_after(jiffies, dev->tx_checked + 3 * HZ);
+
+	dev->tx_checked = jiffies;
+	if (pause || !dev->mt76.token_count ||
+	    dev->tx_free_events != dev->tx_free_seen) {
+		dev->tx_free_seen = dev->tx_free_events;
+		dev->tx_progress = jiffies;
+		return;
+	}
+
+	if (time_before(jiffies, dev->tx_progress + 10 * HZ))
+		return;
+
+	dev->tx_progress = jiffies;
+	dev_err(dev->mt76.dev, "no frame has been sent for 10 s\n");
+	mt6768_mcu_failed(dev);
+}
+
 void mt7615_pm_power_save_work(struct work_struct *work)
 {
 	struct mt7615_dev *dev;
@@ -2053,6 +2081,10 @@ void mt7615_pm_power_save_work(struct work_struct *work)
 
 	dev = (struct mt7615_dev *)container_of(work, struct mt7615_dev,
 						pm.ps_work.work);
+
+	/* mac_work does not run as long as there is traffic */
+	if (is_mt6768(dev))
+		mt6768_mac_check_tx(dev);
 
 	delta = dev->pm.idle_timeout;
 	if (test_bit(MT76_HW_SCANNING, &dev->mphy.state) ||
@@ -2072,32 +2104,12 @@ void mt7615_pm_power_save_work(struct work_struct *work)
 		goto out;
 	}
 
-	if (!mt7615_mcu_set_fw_ctrl(dev))
+	/* With frames still to be sent it stays awake: keep an eye on them. */
+	if (!mt7615_mcu_set_fw_ctrl(dev) &&
+	    !(is_mt6768(dev) && dev->mt76.token_count))
 		return;
 out:
 	queue_delayed_work(dev->mt76.wq, &dev->pm.ps_work, delta);
-}
-
-/*
- * A firmware that hangs does not say so. But then it reports none of the
- * frames that it was given.
- */
-static void mt6768_mac_check_tx(struct mt7615_dev *dev)
-{
-	if (!dev->mt76.token_count ||
-	    dev->tx_free_events != dev->tx_free_seen) {
-		dev->tx_free_seen = dev->tx_free_events;
-		dev->tx_stuck = 0;
-		return;
-	}
-
-	/* about 10 s */
-	if (++dev->tx_stuck < 30)
-		return;
-
-	dev->tx_stuck = 0;
-	dev_err(dev->mt76.dev, "no frame has been sent for 10 s\n");
-	mt6768_mcu_failed(dev);
 }
 
 void mt7615_mac_work(struct work_struct *work)

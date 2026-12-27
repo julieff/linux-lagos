@@ -360,6 +360,7 @@ void mt7615_dma_restart(struct mt7615_dev *dev)
 	mt7615_tx_token_put(dev);
 	idr_init(&dev->mt76.token);
 	dev->mt76.token_count = 0;
+	atomic_set(&dev->mphy.mgmt_tx_pending, 0);
 
 	mt7615_dma_irq_enable(dev);
 }

@@ -274,7 +274,8 @@ struct mt7615_dev {
 	const struct mt7615_consys *consys;
 	u32 tx_free_events;
 	u32 tx_free_seen;
-	u8 tx_stuck;
+	unsigned long tx_checked;
+	unsigned long tx_progress;
 
 	struct work_struct mcu_work;
 

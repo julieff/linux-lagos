@@ -92,7 +92,11 @@ int mt7615_tx_prepare_skb(struct mt76_dev *mdev, void *txwi_ptr,
 	t = (struct mt76_txwi_cache *)(txwi + mdev->drv->txwi_size);
 	t->skb = tx_info->skb;
 
-	id = mt76_token_get(mdev, &t);
+	/* these are counted: with any left the chip does not go to sleep */
+	if (is_mt6768(dev))
+		id = mt76_token_consume(mdev, &t);
+	else
+		id = mt76_token_get(mdev, &t);
 	if (id < 0)
 		return id;
 

@@ -142,11 +142,14 @@ void mt7615_mcu_fill_msg(struct mt7615_dev *dev, struct sk_buff *skb,
 }
 EXPORT_SYMBOL_GPL(mt7615_mcu_fill_msg);
 
-/* Until the chip has been started again it gets no more commands. */
+/*
+ * Until the chip has been started again it gets no more commands. During system
+ * sleep and wakeup its power cannot be switched off: the restart has to wait.
+ */
 void mt6768_mcu_failed(struct mt7615_dev *dev)
 {
 	atomic_set(&dev->mt76.bus_hung, true);
-	queue_work(dev->mt76.wq, &dev->reset_work);
+	queue_work(system_freezable_wq, &dev->reset_work);
 }
 EXPORT_SYMBOL_GPL(mt6768_mcu_failed);
 
@@ -156,6 +159,9 @@ int mt7615_mcu_parse_response(struct mt76_dev *mdev, int cmd,
 	struct mt7615_dev *dev = container_of(mdev, struct mt7615_dev, mt76);
 	struct mt7615_mcu_rxd *rxd;
 	int ret = 0;
+
+	if (!skb && dev->mcu_pretend)
+		return 0;
 
 	if (!skb) {
 		dev_err(mdev->dev, "Message %08x (seq %d) timeout\n",
@@ -224,6 +230,11 @@ mt7615_mcu_send_message(struct mt76_dev *mdev, struct sk_buff *skb,
 	enum mt76_mcuq_id qid;
 
 	mt7615_mcu_fill_msg(dev, skb, cmd, seq);
+	if (dev->mcu_pretend) {
+		dev_kfree_skb(skb);
+		return 0;
+	}
+
 	if (test_bit(MT76_STATE_MCU_RUNNING, &dev->mphy.state))
 		qid = MT_MCUQ_WM;
 	else

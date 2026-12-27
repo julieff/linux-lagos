@@ -276,6 +276,7 @@ struct mt7615_dev {
 	u32 tx_free_seen;
 	unsigned long tx_checked;
 	unsigned long tx_progress;
+	bool mcu_pretend;	/* take commands, but send none */
 
 	struct work_struct mcu_work;
 

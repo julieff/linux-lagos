@@ -128,8 +128,10 @@ static void mt7615_irq_tasklet(struct tasklet_struct *t)
 
 	/* mt6768.c starts the whole chip again; the rest can wait */
 	if (is_mt6768(dev)) {
-		if (mcu_int & MT_MCU_CMD_STOP_PDMA)
+		if (mcu_int & MT_MCU_CMD_STOP_PDMA) {
+			dev_err(dev->mt76.dev, "the firmware reports an error\n");
 			mt6768_mcu_failed(dev);
+		}
 		return;
 	}
 

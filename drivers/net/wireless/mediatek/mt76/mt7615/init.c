@@ -694,8 +694,14 @@ EXPORT_SYMBOL_GPL(mt7615_unregister_ext_phy);
 static int mt6768_init_wiphy(struct mt76_dev *mdev)
 {
 	struct ieee80211_sta_vht_cap *vht = &mdev->phy.sband_5g.sband.vht_cap;
+	struct wiphy *wiphy = mdev->hw->wiphy;
 
 	vht->cap &= ~IEEE80211_VHT_CAP_RXLDPC;
+
+	/* Its firmware is told about networks to join only. */
+	wiphy->interface_modes = BIT(NL80211_IFTYPE_STATION);
+	wiphy->iface_combinations = NULL;
+	wiphy->n_iface_combinations = 0;
 
 	return 0;
 }

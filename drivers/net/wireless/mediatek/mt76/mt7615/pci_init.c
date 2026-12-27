@@ -131,15 +131,17 @@ void mt7615_unregister_device(struct mt7615_dev *dev)
 {
 	bool mcu_running;
 
+	/* A restart would switch power saving on again. */
+	disable_work_sync(&dev->reset_work);
 	mcu_running = mt7615_wait_for_mcu_init(dev);
 
 	/* no more sleep from here on */
 	mt7615_mutex_acquire(dev);
 	dev->pm.enable = false;
 	mt7615_mutex_release(dev);
+	cancel_delayed_work_sync(&dev->pm.ps_work);
 
 	mt7615_unregister_ext_phy(dev);
-	disable_work_sync(&dev->reset_work);
 	mt76_unregister_device(&dev->mt76);
 	if (mcu_running)
 		mt7615_mcu_exit(dev);

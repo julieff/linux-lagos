@@ -26,6 +26,8 @@ struct mt6768_wmac {
 	struct mt7615_consys shared;
 	int irq;
 
+	bool suspended;			/* the queues are stopped for it */
+
 	struct mutex lock;		/* the next two */
 	struct mt7615_dev *mt7615;	/* NULL while there is none to restart */
 	bool failed;
@@ -72,6 +74,8 @@ static void mt6768_wmac_stop_queues(struct mt7615_dev *dev,
 	napi_disable(&dev->mt76.tx_napi);
 	mt76_for_each_q_rx(&dev->mt76, i)
 		napi_disable(&dev->mt76.napi[i]);
+	/* the last polls may have started it again */
+	tasklet_kill(&dev->mt76.irq_tasklet);
 	cancel_work_sync(&dev->pm.wake_work);
 }
 
@@ -432,35 +436,52 @@ static void mt6768_wmac_remove(struct platform_device *pdev)
 	mtk_consys_func_off(wmac->cs, MTK_CONSYS_WIFI);
 }
 
+/* A failure in the meantime is left in bus_hung. */
+static void mt6768_wmac_allow_restart(struct mt7615_dev *dev)
+{
+	enable_work(&dev->reset_work);
+	if (atomic_read(&dev->mt76.bus_hung))
+		queue_work(dev->mt76.wq, &dev->reset_work);
+}
+
 /* By now mac80211 has disconnected; it sets everything up again afterwards. */
 static int mt6768_wmac_suspend(struct device *device)
 {
 	struct mt7615_dev *dev = dev_get_drvdata(device);
 	struct mt6768_wmac *wmac = container_of(dev->consys, struct mt6768_wmac,
 						shared);
-	int err;
+	int err, left;
 
 	flush_work(&dev->reset_work);
 	if (!mt7615_wait_for_mcu_init(dev))
 		return 0;
 
+	/* The queues can be stopped only once. */
+	disable_work_sync(&dev->reset_work);
 	dev->pm.suspended = true;
 	cancel_delayed_work_sync(&dev->pm.ps_work);
 
 	err = mt7615_mcu_set_drv_ctrl(dev);
-	if (err) {
-		dev->pm.suspended = false;
-		return err;
-	}
+	if (err)
+		goto out;
+
+	/* Otherwise the chip would stay awake. */
+	if (read_poll_timeout(READ_ONCE, left, !left, 1000,
+			      200 * USEC_PER_MSEC, false, dev->mt76.token_count))
+		dev_warn(device, "%d frames not sent before sleep\n", left);
 
 	mt6768_wmac_stop_queues(dev, wmac);
 
 	err = mt7615_mcu_set_fw_ctrl(dev);
-	if (!err)
+	if (!err) {
+		wmac->suspended = true;
 		return 0;
+	}
 
 	mt6768_wmac_start_queues(dev, wmac);
+out:
 	dev->pm.suspended = false;
+	mt6768_wmac_allow_restart(dev);
 	return err;
 }
 
@@ -469,18 +490,18 @@ static int mt6768_wmac_resume(struct device *device)
 	struct mt7615_dev *dev = dev_get_drvdata(device);
 	struct mt6768_wmac *wmac = container_of(dev->consys, struct mt6768_wmac,
 						shared);
-	int err;
 
-	if (!mt7615_wait_for_mcu_init(dev))
+	if (!wmac->suspended)
 		return 0;
+	wmac->suspended = false;
 
-	err = mt7615_mcu_set_drv_ctrl(dev);
+	mt7615_mcu_set_drv_ctrl(dev);
 	mt6768_wmac_start_queues(dev, wmac);
 	dev->pm.suspended = false;
 
-	/* It has been told to restart; mac80211 must find it ready. */
-	if (err)
-		flush_work(&dev->reset_work);
+	/* mac80211 must find it ready. */
+	mt6768_wmac_allow_restart(dev);
+	flush_work(&dev->reset_work);
 	return 0;
 }
 

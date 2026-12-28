@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/input/goodix,gf3976.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Goodix GF3976 fingerprint reader
+
+maintainers:
+  - julieff <julieff@users.noreply.github.com>
+
+description:
+  A capacitive fingerprint reader that sends raw pictures over SPI. The
+  pictures are processed and compared in user space.
+
+allOf:
+  - $ref: /schemas/spi/spi-peripheral-props.yaml#
+
+properties:
+  compatible:
+    const: goodix,gf3976
+
+  reg:
+    maxItems: 1
+
+  interrupts:
+    maxItems: 1
+
+  reset-gpios:
+    maxItems: 1
+
+  vdd-supply: true
+
+  spi-max-frequency:
+    maximum: 9600000
+
+required:
+  - compatible
+  - reg
+  - reset-gpios
+
+unevaluatedProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/gpio/gpio.h>
+    #include <dt-bindings/interrupt-controller/irq.h>
+
+    spi {
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+        fingerprint@0 {
+            compatible = "goodix,gf3976";
+            reg = <0>;
+            interrupts-extended = <&pio 8 IRQ_TYPE_EDGE_RISING>;
+            reset-gpios = <&pio 179 GPIO_ACTIVE_LOW>;
+            spi-max-frequency = <1000000>;
+        };
+    };

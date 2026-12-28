@@ -686,12 +686,25 @@ static int consys_func_on_locked(struct mtk_consys *cs,
 int mtk_consys_func_on(struct mtk_consys *cs, enum mtk_consys_func func,
 		       const struct mtk_consys_ops *ops, void *priv)
 {
+	bool was_ready;
 	int ret;
 
 	ret = consys_lock_for_start(cs);
 	if (ret)
 		return ret;
+	was_ready = cs->ready;
 	ret = consys_func_on_locked(cs, func, ops, priv);
+	if (ret && was_ready && !cs->ready) {
+		/*
+		 * The chip was running for the other function, but in no state
+		 * to start this one, and has been stopped: start it afresh.
+		 */
+		mutex_unlock(&cs->lock);
+		ret = consys_lock_for_start(cs);
+		if (ret)
+			return ret;
+		ret = consys_func_on_locked(cs, func, ops, priv);
+	}
 	mutex_unlock(&cs->lock);
 	return ret;
 }

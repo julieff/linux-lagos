@@ -919,6 +919,7 @@ skip_regmap:
 static int mt6768_afe_runtime_resume(struct device *dev)
 {
 	struct mtk_base_afe *afe = dev_get_drvdata(dev);
+	struct mt6768_afe_private *afe_priv = afe->platform_priv;
 	int ret;
 
 	ret = mt6768_afe_enable_clock(afe);
@@ -929,7 +930,9 @@ static int mt6768_afe_runtime_resume(struct device *dev)
 		return 0;
 
 	regcache_cache_only(afe->regmap, false);
-	regcache_sync(afe->regmap);
+	/* The probe resumes once before there is a cache. */
+	if (!afe_priv->pm_runtime_bypass_reg_ctl)
+		regcache_sync(afe->regmap);
 
 	/* enable audio sys DCM for power saving */
 	regmap_update_bits(afe->regmap, AUDIO_TOP_CON0, 0x1 << 29, 0x1 << 29);

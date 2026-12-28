@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/iio/light/sip,sip3510.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: SIP3510 ambient light and proximity sensor
+
+maintainers:
+  - julieff <julieff@users.noreply.github.com>
+
+allOf:
+  - $ref: ../common.yaml#
+
+properties:
+  compatible:
+    const: sip,sip3510
+
+  reg:
+    maxItems: 1
+
+  interrupts:
+    maxItems: 1
+
+  vdd-supply: true
+  vddio-supply: true
+
+  proximity-near-level: true
+
+required:
+  - compatible
+  - reg
+
+unevaluatedProperties: false
+
+examples:
+  - |
+    i2c {
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+        light-sensor@58 {
+            compatible = "sip,sip3510";
+            reg = <0x58>;
+            proximity-near-level = <600>;
+        };
+    };

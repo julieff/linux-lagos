@@ -123,6 +123,41 @@
 		max-microvolt = <3000000>;
 	};
 
+	/*
+	 * The motion and proximity sensors. In stock their buses belong to the
+	 * SCP coprocessor, which is not started here, so bit-bang its pins.
+	 */
+	i2c_sensor0: i2c-sensor0 {
+		compatible = "i2c-gpio";
+		sda-gpios = <&pio 15 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		scl-gpios = <&pio 16 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&sensor0_pins>;
+		i2c-gpio,delay-us = <2>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+	};
+
+	i2c_sensor1: i2c-sensor1 {
+		compatible = "i2c-gpio";
+		sda-gpios = <&pio 81 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		scl-gpios = <&pio 84 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&sensor1_pins>;
+		i2c-gpio,delay-us = <2>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		light-sensor@58 {
+			compatible = "sip,sip3510";
+			reg = <0x58>;
+			vdd-supply = <&mt6358_vio28_reg>;
+			vddio-supply = <&mt6358_vio18_reg>;
+			/* 340 with nothing near, 1023 with a hand on the glass */
+			proximity-near-level = <800>;
+		};
+	};
+
 	sound {
 		compatible = "mediatek,mt6768-sound";
 		mediatek,platform = <&afe>;
@@ -520,6 +555,11 @@
 	regulator-always-on;
 };
 
+/* The sensors' supply, as far as known. */
+&mt6358_vio28_reg {
+	regulator-always-on;
+};
+
 &mt6358_vibr_reg {
 	regulator-min-microvolt = <2800000>;
 	regulator-max-microvolt = <3000000>;
@@ -598,6 +638,32 @@
 };
 
 /* The panel's own touch controller, started with firmware from the phone. */
+/* In stock these pins belong to the SCP coprocessor. */
+&spi1 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&spi1_pins>;
+	/* The "A" set of pins. */
+	mediatek,pad-select = <0>;
+	status = "okay";
+
+	accelerometer@0 {
+		compatible = "mcube,mc3419";
+		reg = <0>;
+		spi-max-frequency = <4000000>;
+		spi-cpha;
+		spi-cpol;
+		vdd-supply = <&mt6358_vio28_reg>;
+		vddio-supply = <&mt6358_vio18_reg>;
+		/*
+		 * Its x points to the top of the phone, its y to the left. The
+		 * signs are those iio-sensor-proxy expects: upright is -y.
+		 */
+		mount-matrix = "0", "1", "0",
+			       "-1", "0", "0",
+			       "0", "0", "1";
+	};
+};
+
 &spi2 {
 	pinctrl-0 = <&spi2_pins>;
 	pinctrl-names = "default";
@@ -956,6 +1022,33 @@
 				 <PINMUX_GPIO176__FUNC_SDA7>;
 			bias-pull-up;
 			input-enable;
+		};
+	};
+
+	sensor0_pins: sensor0-pins {
+		pins-bus {
+			pinmux = <PINMUX_GPIO15__FUNC_GPIO15>,
+				 <PINMUX_GPIO16__FUNC_GPIO16>;
+			bias-pull-up;
+			input-enable;
+		};
+	};
+
+	sensor1_pins: sensor1-pins {
+		pins-bus {
+			pinmux = <PINMUX_GPIO81__FUNC_GPIO81>,
+				 <PINMUX_GPIO84__FUNC_GPIO84>;
+			bias-pull-up;
+			input-enable;
+		};
+	};
+
+	spi1_pins: spi1-pins {
+		pins-bus {
+			pinmux = <PINMUX_GPIO85__FUNC_SPI1_A_MI>,
+				 <PINMUX_GPIO86__FUNC_SPI1_A_CSB>,
+				 <PINMUX_GPIO87__FUNC_SPI1_A_MO>,
+				 <PINMUX_GPIO88__FUNC_SPI1_A_CLK>;
 		};
 	};
 

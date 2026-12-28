@@ -546,6 +546,16 @@ config MC3230
 	  To compile this driver as a module, choose M here: the
 	  module will be called mc3230.
 
+config MC3419
+	tristate "mCube MC3419 accelerometer driver"
+	depends on SPI
+	help
+	  Say yes here to build support for the mCube MC3419 3-axis
+	  accelerometer, connected by SPI.
+
+	  To compile this driver as a module, choose M here: the
+	  module will be called mc3419.
+
 config MMA7455
 	tristate
 	select IIO_BUFFER

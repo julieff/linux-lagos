@@ -561,6 +561,18 @@ config SI1145
 	  To compile this driver as a module, choose M here: the module will be
 	  called si1145.
 
+config SIP3510
+	tristate "SIP3510 ambient light and proximity sensor"
+	depends on I2C
+	select REGMAP_I2C
+	help
+	  Say Y here to build support for the SIP3510 ambient light and
+	  proximity sensor, which is found in phones like the Motorola
+	  moto g06.
+
+	  To compile this driver as a module, choose M here: the module will
+	  be called sip3510.
+
 config STK3310
 	tristate "STK3310 ALS and proximity sensor"
 	depends on I2C

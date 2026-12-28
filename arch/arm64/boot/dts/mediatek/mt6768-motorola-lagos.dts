@@ -637,7 +637,26 @@
 	status = "okay";
 };
 
-/* The panel's own touch controller, started with firmware from the phone. */
+/* In stock the secure world drives this bus. */
+&spi0 {
+	pinctrl-0 = <&spi0_pins>;
+	pinctrl-names = "default";
+	mediatek,pad-select = <0>;
+	status = "okay";
+
+	/* In the power key. libfprint drives it through spidev. */
+	fingerprint@0 {
+		compatible = "goodix,gf3976";
+		reg = <0>;
+		pinctrl-0 = <&fingerprint_pins>;
+		pinctrl-names = "default";
+		spi-max-frequency = <1000000>;
+		interrupts-extended = <&pio 8 IRQ_TYPE_EDGE_RISING>;
+		reset-gpios = <&pio 179 GPIO_ACTIVE_LOW>;
+		vdd-supply = <&mt6358_vio28_reg>;
+	};
+};
+
 /* In stock these pins belong to the SCP coprocessor. */
 &spi1 {
 	pinctrl-names = "default";
@@ -664,6 +683,7 @@
 	};
 };
 
+/* The panel's own touch controller, started with firmware from the phone. */
 &spi2 {
 	pinctrl-0 = <&spi2_pins>;
 	pinctrl-names = "default";
@@ -1040,6 +1060,29 @@
 				 <PINMUX_GPIO84__FUNC_GPIO84>;
 			bias-pull-up;
 			input-enable;
+		};
+	};
+
+	fingerprint_pins: fingerprint-pins {
+		pins-int {
+			pinmux = <PINMUX_GPIO8__FUNC_GPIO8>;
+			input-enable;
+			bias-disable;
+		};
+
+		/* Off until something uses the reader. */
+		pins-rst {
+			pinmux = <PINMUX_GPIO179__FUNC_GPIO179>;
+			output-low;
+		};
+	};
+
+	spi0_pins: spi0-pins {
+		pins-bus {
+			pinmux = <PINMUX_GPIO32__FUNC_SPI0_MI>,
+				 <PINMUX_GPIO33__FUNC_SPI0_CSB>,
+				 <PINMUX_GPIO34__FUNC_SPI0_MO>,
+				 <PINMUX_GPIO35__FUNC_SPI0_CLK>;
 		};
 	};
 

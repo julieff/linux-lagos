@@ -190,6 +190,117 @@ static void nc_modem_addr(struct kunit *test)
 	KUNIT_EXPECT_EQ(test, mtk_ccci_nc_modem_addr(0x73000000, 0x10), 0x41000010);
 }
 
+static u8 *ring_region(struct kunit *test, size_t size)
+{
+	u8 *region = kunit_kmalloc(test, size, GFP_KERNEL);
+
+	KUNIT_ASSERT_NOT_NULL(test, region);
+	memset(region, 0xa5, size);
+	return region;
+}
+
+static void rings_normal(struct kunit *test)
+{
+	u8 *r = ring_region(test, MTK_CCCI_NC_RINGS_SIZE);
+	u32 offs[MTK_CCCI_QUEUES];
+
+	KUNIT_ASSERT_EQ(test, mtk_ccci_rings_init(r, MTK_CCCI_NC_RINGS_SIZE,
+						  mtk_ccci_rings, offs), 0);
+	KUNIT_EXPECT_EQ(test, offs[0], 0);
+	KUNIT_EXPECT_EQ(test, offs[1], 213032);
+	KUNIT_EXPECT_EQ(test, offs[7], 721176);
+	KUNIT_EXPECT_EQ(test, offs[8], 721216);
+
+	KUNIT_EXPECT_EQ(test, get_unaligned_le32(r), 0xEE0000EE);
+	KUNIT_EXPECT_EQ(test, get_unaligned_le32(r + 4), 0xEE0000EE);
+	KUNIT_EXPECT_EQ(test, get_unaligned_le32(r + 8), 0);
+	KUNIT_EXPECT_EQ(test, get_unaligned_le32(r + 12), 0);
+	KUNIT_EXPECT_EQ(test, get_unaligned_le32(r + 16), 81920);
+	KUNIT_EXPECT_EQ(test, get_unaligned_le32(r + 20), 0);
+	KUNIT_EXPECT_EQ(test, get_unaligned_le32(r + 24), 0);
+	KUNIT_EXPECT_EQ(test, get_unaligned_le32(r + 28), 131072);
+	KUNIT_EXPECT_EQ(test, get_unaligned_le32(r + 213024), 0xFF0000FF);
+	KUNIT_EXPECT_EQ(test, get_unaligned_le32(r + 213028), 0xFF0000FF);
+	/* A queue without room still has its frame. */
+	KUNIT_EXPECT_EQ(test, get_unaligned_le32(r + 721176), 0xEE0000EE);
+	KUNIT_EXPECT_EQ(test, get_unaligned_le32(r + 721208), 0xFF0000FF);
+}
+
+static void rings_exception(struct kunit *test)
+{
+	u8 *r = ring_region(test, MTK_CCCI_NC_EXP_RINGS_SIZE);
+	u32 offs[MTK_CCCI_QUEUES];
+
+	KUNIT_ASSERT_EQ(test, mtk_ccci_rings_init(r, 123904, mtk_ccci_exp_rings, offs), 0);
+	KUNIT_EXPECT_EQ(test, offs[1], 24616);
+	KUNIT_EXPECT_EQ(test, get_unaligned_le32(r + 16), 12288);
+	KUNIT_EXPECT_EQ(test, get_unaligned_le32(r + 28), 12288);
+}
+
+static void rings_no_space(struct kunit *test)
+{
+	u8 *r = ring_region(test, MTK_CCCI_NC_RINGS_SIZE);
+	u32 offs[MTK_CCCI_QUEUES];
+
+	KUNIT_EXPECT_EQ(test, mtk_ccci_rings_init(r, 721535, mtk_ccci_rings, offs), -ENOSPC);
+	KUNIT_EXPECT_EQ(test, mtk_ccci_rings_init(r, 721536, mtk_ccci_rings, offs), 0);
+	KUNIT_EXPECT_EQ(test, r[721536], 0xa5);
+}
+
+static void rings_clears_old_data(struct kunit *test)
+{
+	u8 *r = ring_region(test, MTK_CCCI_NC_RINGS_SIZE);
+	u32 offs[MTK_CCCI_QUEUES];
+
+	KUNIT_ASSERT_EQ(test, mtk_ccci_rings_init(r, MTK_CCCI_NC_RINGS_SIZE,
+						  mtk_ccci_rings, offs), 0);
+	KUNIT_EXPECT_NULL(test, memchr_inv(r + 32, 0, 81920 + 131072));
+	/* also past the last ring */
+	KUNIT_EXPECT_NULL(test, memchr_inv(r + 721536, 0, MTK_CCCI_NC_RINGS_SIZE - 721536));
+}
+
+/* A correct handshake 1: header, then the modem's list of features */
+static u8 *hs1_message(struct kunit *test)
+{
+	u8 *msg = kunit_kzalloc(test, MTK_CCCI_HS1_LEN, GFP_KERNEL);
+
+	KUNIT_ASSERT_NOT_NULL(test, msg);
+	put_unaligned_le32(0x5555FFFF, msg + 12);
+	put_unaligned_le32(0x49434343, msg + 16);
+	memset(msg + 20, 0x11, 64);
+	put_unaligned_le32(0x49434343, msg + 84);
+	return msg;
+}
+
+static void hs1_ok(struct kunit *test)
+{
+	u8 *msg = hs1_message(test);
+
+	KUNIT_EXPECT_EQ(test, mtk_ccci_check_hs1(msg, MTK_CCCI_HS1_LEN), 0);
+	/* The sequence number and the assert bit share a word with the channel. */
+	put_unaligned_le16(0x8001, msg + 10);
+	KUNIT_EXPECT_EQ(test, mtk_ccci_check_hs1(msg, MTK_CCCI_HS1_LEN), 0);
+}
+
+static void hs1_bad(struct kunit *test)
+{
+	static const struct { u32 off, value; } wrong[] = {
+		{ 4, 1 }, { 8, 1 }, { 12, 0 }, { 16, 0 }, { 84, 0 },
+	};
+	u8 *msg = hs1_message(test);
+	int i;
+
+	KUNIT_EXPECT_EQ(test, mtk_ccci_check_hs1(msg, MTK_CCCI_HS1_LEN - 1), -EBADMSG);
+	for (i = 0; i < ARRAY_SIZE(wrong); i++) {
+		msg = hs1_message(test);
+		put_unaligned_le32(wrong[i].value, msg + wrong[i].off);
+		KUNIT_EXPECT_EQ_MSG(test, mtk_ccci_check_hs1(msg, MTK_CCCI_HS1_LEN), -EBADMSG,
+				    "offset %u", wrong[i].off);
+	}
+	memset(msg, 0, MTK_CCCI_HS1_LEN);
+	KUNIT_EXPECT_EQ(test, mtk_ccci_check_hs1(msg, MTK_CCCI_HS1_LEN), -EBADMSG);
+}
+
 static struct kunit_case mtk_ccci_cases[] = {
 	KUNIT_CASE(tags_v2),
 	KUNIT_CASE(tags_v1),
@@ -203,6 +314,12 @@ static struct kunit_case mtk_ccci_cases[] = {
 	KUNIT_CASE(tag_get_errors),
 	KUNIT_CASE(area_match),
 	KUNIT_CASE(nc_modem_addr),
+	KUNIT_CASE(rings_normal),
+	KUNIT_CASE(rings_exception),
+	KUNIT_CASE(rings_no_space),
+	KUNIT_CASE(rings_clears_old_data),
+	KUNIT_CASE(hs1_ok),
+	KUNIT_CASE(hs1_bad),
 	{}
 };
 

@@ -8,6 +8,15 @@
 
 #include "mtk_ccci.h"
 
+/* Parts of the shared areas that MediaTek's driver clears before a start. The
+ * bootloader has filled in some of the others.
+ */
+static const struct { enum mtk_ccci_area_id area; u32 off, len; } cleared[] = {
+	{ MTK_CCCI_NC, 0, 0x18000 },
+	{ MTK_CCCI_NC, 0x19000, 0x2000 },
+	{ MTK_CCCI_C, 0, 0x1600000 },
+};
+
 /* U-Boot copies the bootloader's reservations into the device tree. */
 static int find_areas(struct mtk_ccci *cc)
 {
@@ -32,6 +41,25 @@ static int find_areas(struct mtk_ccci *cc)
 	return 0;
 }
 
+/* The modem is off and does not see this memory change. */
+int mtk_ccci_shm_prepare(struct mtk_ccci *cc)
+{
+	void *nc = cc->area[MTK_CCCI_NC].virt;
+	u32 offs[MTK_CCCI_QUEUES];
+	int i, ret;
+
+	for (i = 0; i < ARRAY_SIZE(cleared); i++)
+		memset(cc->area[cleared[i].area].virt + cleared[i].off, 0, cleared[i].len);
+	ret = mtk_ccci_rings_init(nc + MTK_CCCI_NC_RINGS, MTK_CCCI_NC_RINGS_SIZE,
+				  mtk_ccci_rings, offs);
+	if (!ret)
+		ret = mtk_ccci_rings_init(nc + MTK_CCCI_NC_EXP_RINGS,
+					  MTK_CCCI_NC_EXP_RINGS_SIZE, mtk_ccci_exp_rings, offs);
+	/* All of it has to be in memory before the modem starts. */
+	wmb();
+	return ret;
+}
+
 int mtk_ccci_shm_init(struct mtk_ccci *cc)
 {
 	struct mtk_ccci_area *area;
@@ -40,6 +68,9 @@ int mtk_ccci_shm_init(struct mtk_ccci *cc)
 	ret = find_areas(cc);
 	if (ret)
 		return ret;
+	if (cc->area[MTK_CCCI_NC].size < MTK_CCCI_NC_EXP_RINGS + MTK_CCCI_NC_EXP_RINGS_SIZE ||
+	    cc->area[MTK_CCCI_C].size < 0x1600000)
+		return dev_err_probe(cc->dev, -EINVAL, "the shared memory is too small\n");
 
 	for (i = 0; i < MTK_CCCI_AREAS; i++) {
 		if (i == MTK_CCCI_IMAGE)

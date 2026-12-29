@@ -1,8 +1,22 @@
 # SPDX-License-Identifier: GPL-2.0-only
 
+config MTK_CCCI
+	tristate "MediaTek MT6768 built-in modem"
+	depends on ARCH_MEDIATEK && OF && HAVE_ARM_SMCCC && DEBUG_FS
+	depends on PM_GENERIC_DOMAINS
+	select MFD_SYSCON
+	select REGMAP_MMIO
+	help
+	  Driver for the modem inside MediaTek's MT6768. It shares memory and a
+	  mailbox with the processor that runs Linux. The bootloader has to have
+	  loaded the modem's firmware.
+
+	  To compile this driver as a module, choose M here: the module will be
+	  called mtk_ccci.
+
 config MTK_CCCI_KUNIT_TEST
 	bool "KUnit tests for the MediaTek CCCI modem driver" if !KUNIT_ALL_TESTS
-	depends on KUNIT=y
+	depends on KUNIT=y && MTK_CCCI=n
 	default KUNIT_ALL_TESTS
 	help
 	  Unit tests for the parts of the driver that do not touch hardware: the

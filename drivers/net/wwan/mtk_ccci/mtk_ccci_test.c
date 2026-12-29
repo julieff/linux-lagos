@@ -6,6 +6,7 @@
 #include <linux/string.h>
 #include <linux/unaligned.h>
 
+#include "mtk_ccci_layout.h"
 #include "mtk_ccci_tags.h"
 
 #define TAGS_SIZE	SZ_64K
@@ -168,6 +169,27 @@ static void tag_get_errors(struct kunit *test)
 	KUNIT_EXPECT_EQ(test, mtk_ccci_tag_get(&tags, "hdr_count", 8, &data, &len), -EMSGSIZE);
 }
 
+static void area_match(struct kunit *test)
+{
+	/* The number depends on what else the bootloader has reserved. */
+	KUNIT_EXPECT_EQ(test, mtk_ccci_area_match("mblock-18-ccci_tag_mem"), MTK_CCCI_TAGS);
+	KUNIT_EXPECT_EQ(test, mtk_ccci_area_match("mblock-7-ccci_tag_mem"), MTK_CCCI_TAGS);
+	KUNIT_EXPECT_EQ(test, mtk_ccci_area_match("mblock-3-md_mem_usage"), MTK_CCCI_IMAGE);
+	KUNIT_EXPECT_EQ(test, mtk_ccci_area_match("mblock-20-ap_md_nc_smem"), MTK_CCCI_NC);
+	KUNIT_EXPECT_EQ(test, mtk_ccci_area_match("mblock-21-ap_md_c_smem"), MTK_CCCI_C);
+	KUNIT_EXPECT_EQ(test, mtk_ccci_area_match("ccci_tag_mem_old"), -ENOENT);
+	KUNIT_EXPECT_EQ(test, mtk_ccci_area_match("ramoops@4d010000"), -ENOENT);
+	KUNIT_EXPECT_EQ(test, mtk_ccci_area_match(""), -ENOENT);
+}
+
+static void nc_modem_addr(struct kunit *test)
+{
+	KUNIT_EXPECT_EQ(test, mtk_ccci_nc_modem_addr(0x72000000, 0), 0x40000000);
+	KUNIT_EXPECT_EQ(test, mtk_ccci_nc_modem_addr(0x72000000, 0x100000), 0x40100000);
+	/* The modem sees the 32 MiB that the area is in. */
+	KUNIT_EXPECT_EQ(test, mtk_ccci_nc_modem_addr(0x73000000, 0x10), 0x41000010);
+}
+
 static struct kunit_case mtk_ccci_cases[] = {
 	KUNIT_CASE(tags_v2),
 	KUNIT_CASE(tags_v1),
@@ -179,6 +201,8 @@ static struct kunit_case mtk_ccci_cases[] = {
 	KUNIT_CASE(tags_all_ones),
 	KUNIT_CASE(tags_tiny),
 	KUNIT_CASE(tag_get_errors),
+	KUNIT_CASE(area_match),
+	KUNIT_CASE(nc_modem_addr),
 	{}
 };
 

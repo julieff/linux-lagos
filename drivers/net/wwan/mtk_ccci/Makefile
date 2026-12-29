@@ -1,3 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
 
-obj-$(CONFIG_MTK_CCCI_KUNIT_TEST) += mtk_ccci_test.o mtk_ccci_tags.o
+mtk_ccci-y := mtk_ccci_main.o mtk_ccci_shm.o mtk_ccci_layout.o mtk_ccci_tags.o
+obj-$(CONFIG_MTK_CCCI) += mtk_ccci.o
+
+obj-$(CONFIG_MTK_CCCI_KUNIT_TEST) += mtk_ccci_test.o mtk_ccci_tags.o mtk_ccci_layout.o

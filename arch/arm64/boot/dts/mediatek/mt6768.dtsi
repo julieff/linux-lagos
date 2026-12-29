@@ -1729,6 +1729,41 @@
 			mediatek,larbs = <&larb0 &larb1 &larb2 &larb3 &larb4>;
 		};
 
+		ccci: modem@10209000 {
+			compatible = "mediatek,mt6768-ccci";
+			reg = <0 0x10209000 0 0x1000>,
+			      <0 0x1020a000 0 0x1000>,
+			      <0 0x1020e300 0 0x8>,
+			      <0 0x20000000 0 0x1000>,
+			      <0 0x200f0000 0 0x1000>,
+			      <0 0x20140000 0 0x1000>,
+			      <0 0x20150000 0 0x1000>;
+			reg-names = "ccif-ap", "ccif-md", "boot-status", "core",
+				    "rgu", "pll", "clksw";
+			interrupts = <GIC_SPI 164 IRQ_TYPE_LEVEL_LOW>,
+				     <GIC_SPI 165 IRQ_TYPE_LEVEL_LOW>,
+				     <GIC_SPI 75 IRQ_TYPE_EDGE_FALLING>;
+			interrupt-names = "ccif0", "ccif1", "wdt";
+			clocks = <&infracfg_ao CLK_INFRA_CCIF_AP>,
+				 <&infracfg_ao CLK_INFRA_CCIF_MD>,
+				 <&infracfg_ao CLK_INFRA_CCIF1_AP>,
+				 <&infracfg_ao CLK_INFRA_CCIF1_MD>,
+				 <&infracfg_ao CLK_INFRA_CCIF2_AP>,
+				 <&infracfg_ao CLK_INFRA_CCIF2_MD>,
+				 <&topckgen CLK_TOP_MD_32K>,
+				 <&topckgen CLK_TOP_MD_26M>;
+			clock-names = "ccif-ap", "ccif-md", "ccif1-ap", "ccif1-md",
+				      "ccif2-ap", "ccif2-md", "md-32k", "md-26m";
+			resets = <&infracfg_ao MT6768_INFRA_RST3_AP_MD_CCIF_SWRST>;
+			mediatek,apmixedsys = <&apmixedsys>;
+			mediatek,infracfg = <&infracfg_ao>;
+			status = "disabled";
+
+			modem-core {
+				power-domains = <&spm MT6768_POWER_DOMAIN_MD1>;
+			};
+		};
+
 		gce: mailbox@10238000 {
 			compatible = "mediatek,mt6768-gce", "mediatek,mt8173-gce";
 			reg = <0 0x10238000 0 0x4000>;

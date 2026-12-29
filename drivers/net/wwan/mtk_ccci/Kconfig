@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-2.0-only
+
+config MTK_CCCI_KUNIT_TEST
+	bool "KUnit tests for the MediaTek CCCI modem driver" if !KUNIT_ALL_TESTS
+	depends on KUNIT=y
+	default KUNIT_ALL_TESTS
+	help
+	  Unit tests for the parts of the driver that do not touch hardware: the
+	  bootloader's description of the modem and the layout of the memory
+	  shared with it. If unsure, say N.

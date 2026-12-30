@@ -29,6 +29,7 @@
 #define CH_RINGS		GENMASK(14, 0)	/* there is a message in this ring */
 #define CH_SRAM			15		/* there is a message in the SRAM */
 #define CH_CRASH		GENMASK(19, 16)
+#define CH_STOP_YOURSELF	21		/* the modem fails a check on purpose */
 
 /* How often a ring may look damaged before it counts as damaged */
 #define RX_TRIES		20
@@ -83,6 +84,8 @@ static irqreturn_t ccif_irq(int irq, void *data)
 		schedule_work(&cc->rx_work);
 	if (channels & CH_CRASH)
 		set_result(cc, MTK_CCCI_FAILED);
+	if (channels & CH_CRASH)
+		schedule_work(&cc->crash_work);
 	return IRQ_HANDLED;
 }
 
@@ -101,6 +104,16 @@ void mtk_ccci_ccif_send_query(struct mtk_ccci *cc, const void *msg, size_t len)
 	ring_bell(cc, CH_SRAM);
 	cc->tx_seq[CH_CONTROL_TX] = 1;
 	cc->tx_on = true;
+}
+
+/* For tests of what happens then. Returns -EPIPE if the modem does not run. */
+int mtk_ccci_ccif_crash(struct mtk_ccci *cc)
+{
+	guard(spinlock_irqsave)(&cc->tx_lock);
+	if (!cc->tx_on)
+		return -EPIPE;
+	ring_bell(cc, CH_STOP_YOURSELF);
+	return 0;
 }
 
 static int channel_queue(u16 channel)

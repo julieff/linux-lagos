@@ -7,6 +7,7 @@
 #include <linux/ktime.h>
 #include <linux/miscdevice.h>
 #include <linux/mutex.h>
+#include <linux/notifier.h>
 #include <linux/skbuff.h>
 #include <linux/spinlock.h>
 #include <linux/types.h>
@@ -22,6 +23,7 @@ struct device;
 struct platform_device;
 struct regmap;
 struct regulator;
+struct wwan_port;
 struct reset_control;
 
 #define MTK_CCCI_CHANNELS	24	/* of the mailbox */
@@ -124,6 +126,14 @@ struct mtk_ccci {
 	unsigned long files_open;	/* bit 0 */
 	struct sk_buff_head files_rx;
 	wait_queue_head_t wait;		/* for a message or another state */
+	struct mutex at_lock;		/* the port */
+	struct wwan_port *at_port;
+	bool at_open;
+
+	struct work_struct crash_work;
+	struct notifier_block domain_nb;
+	bool domain_on;			/* as the power domain itself reports */
+	struct notifier_block reboot_nb;
 
 	spinlock_t irq_lock;		/* the fields below */
 	enum mtk_ccci_state state;
@@ -148,6 +158,7 @@ int mtk_ccci_ccif_start(struct mtk_ccci *cc);
 void mtk_ccci_ccif_stop(struct mtk_ccci *cc);
 u32 mtk_ccci_ccif_pending(struct mtk_ccci *cc);
 void mtk_ccci_ccif_send_query(struct mtk_ccci *cc, const void *msg, size_t len);
+int mtk_ccci_ccif_crash(struct mtk_ccci *cc);
 int mtk_ccci_send(struct mtk_ccci *cc, u16 channel, void *msg, size_t len);
 
 int mtk_ccci_start(struct mtk_ccci *cc);
@@ -158,6 +169,10 @@ int mtk_ccci_files_init(struct mtk_ccci *cc);
 void mtk_ccci_files_exit(struct mtk_ccci *cc);
 bool mtk_ccci_files_ready(struct mtk_ccci *cc);
 void mtk_ccci_files_receive(struct mtk_ccci *cc, const void *msg, size_t len);
+
+void mtk_ccci_at_start(struct mtk_ccci *cc);
+void mtk_ccci_at_stop(struct mtk_ccci *cc);
+void mtk_ccci_at_receive(struct mtk_ccci *cc, const void *msg, size_t len);
 
 int mtk_ccci_power_init(struct mtk_ccci *cc);
 int mtk_ccci_power_on(struct mtk_ccci *cc, enum mtk_ccci_step last);

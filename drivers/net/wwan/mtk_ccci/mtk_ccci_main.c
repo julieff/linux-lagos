@@ -10,6 +10,7 @@
 #include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/random.h>
+#include <linux/reboot.h>
 #include <linux/seq_file.h>
 #include <linux/sizes.h>
 #include <linux/unaligned.h>
@@ -25,6 +26,14 @@ MODULE_PARM_DESC(last_step, "Stop a start after this step, 1 to 7 (default: 7, a
 static unsigned int hs1_timeout_ms = 30000;
 module_param(hs1_timeout_ms, uint, 0600);
 MODULE_PARM_DESC(hs1_timeout_ms, "How long the modem may take to send its first message");
+
+/* A crash report: a version, then the file name and line of a failed check */
+#define REPORT_MAGIC		0xab00
+#define REPORT_FILE		0x70
+#define REPORT_FILE_LEN		128
+#define REPORT_LINE		0x170
+
+#define CRASH_REPORT_MS		500
 
 static const char * const state_names[MTK_CCCI_STATES] = {
 	[MTK_CCCI_OFF] = "off",
@@ -52,6 +61,7 @@ static void stop_modem(struct mtk_ccci *cc, enum mtk_ccci_state state)
 {
 	/* First the state, so that a message on the way is not taken for new. */
 	set_state(cc, state);
+	mtk_ccci_at_stop(cc);
 	mtk_ccci_power_off(cc);
 }
 
@@ -102,6 +112,21 @@ static int answer_modem(struct mtk_ccci *cc)
 	cc->answered = ktime_get();
 	mtk_ccci_ccif_send_query(cc, msg, sizeof(msg));
 	return 0;
+}
+
+/* The report of a failed check has the name of a source file and a line. */
+static void show_crash(struct mtk_ccci *cc)
+{
+	const void *report = cc->area[MTK_CCCI_NC].virt + MTK_CCCI_NC_DBG;
+	char file[REPORT_FILE_LEN];
+
+	if (get_unaligned_le32(report) >> 16 != REPORT_MAGIC) {
+		dev_err(cc->dev, "the modem has crashed, without a report\n");
+		return;
+	}
+	memcpy(file, report + REPORT_FILE, sizeof(file));
+	dev_err(cc->dev, "the modem has crashed: %*pE:%u\n",
+		(int)strnlen(file, sizeof(file)), file, get_unaligned_le32(report + REPORT_LINE));
 }
 
 static void trace_message(struct mtk_ccci *cc, const struct mtk_ccci_hdr *hdr, size_t len)
@@ -161,6 +186,10 @@ void mtk_ccci_receive(struct mtk_ccci *cc, const void *msg, size_t len)
 		answer_rpc(cc, msg, len);
 		return;
 	}
+	if (le16_to_cpu(hdr->channel) == CH_AT_RX) {
+		mtk_ccci_at_receive(cc, msg, len);
+		return;
+	}
 	if (le16_to_cpu(hdr->channel) == CH_FILES_RX) {
 		mtk_ccci_files_receive(cc, msg, len);
 		return;
@@ -169,9 +198,33 @@ void mtk_ccci_receive(struct mtk_ccci *cc, const void *msg, size_t len)
 		return;
 	/* Until now the modem had the highest core voltage. */
 	mtk_ccci_power_settle(cc);
-	guard(spinlock_irqsave)(&cc->irq_lock);
-	if (cc->state == MTK_CCCI_HANDSHAKE1)
-		cc->state = MTK_CCCI_READY;
+	scoped_guard(spinlock_irqsave, &cc->irq_lock)
+		if (cc->state == MTK_CCCI_HANDSHAKE1)
+			cc->state = MTK_CCCI_READY;
+	mtk_ccci_at_start(cc);
+}
+
+/* The modem has crashed. Switch it off; whoever wants it back starts it again. */
+static void crash_work(struct work_struct *work)
+{
+	struct mtk_ccci *cc = container_of(work, struct mtk_ccci, crash_work);
+
+	/* It needs a moment to write its report. */
+	msleep(CRASH_REPORT_MS);
+	guard(mutex)(&cc->lock);
+	if (get_state(cc) != MTK_CCCI_FAILED || !cc->on)
+		return;
+	show_crash(cc);
+	stop_modem(cc, MTK_CCCI_FAILED);
+}
+
+/* A new kernel would find the modem running in memory that it thinks is free. */
+static int reboot_event(struct notifier_block *nb, unsigned long action, void *data)
+{
+	struct mtk_ccci *cc = container_of(nb, struct mtk_ccci, reboot_nb);
+
+	mtk_ccci_stop(cc);
+	return NOTIFY_DONE;
 }
 
 static int start_modem(struct mtk_ccci *cc, enum mtk_ccci_step last)
@@ -181,7 +234,10 @@ static int start_modem(struct mtk_ccci *cc, enum mtk_ccci_step last)
 
 	if (cc->on && get_state(cc) != MTK_CCCI_FAILED)
 		return -EBUSY;
+	mtk_ccci_at_stop(cc);
 	mtk_ccci_power_off(cc);
+	if (cc->domain_on)
+		return -EIO;
 
 	memset(cc->boot_status, 0, sizeof(cc->boot_status));
 	cc->rchnum = 0;
@@ -240,6 +296,7 @@ int mtk_ccci_start(struct mtk_ccci *cc)
 {
 	int ret;
 
+	flush_work(&cc->crash_work);
 	ret = mutex_lock_interruptible(&cc->lock);
 	if (ret)
 		return ret;
@@ -250,6 +307,8 @@ int mtk_ccci_start(struct mtk_ccci *cc)
 
 void mtk_ccci_stop(struct mtk_ccci *cc)
 {
+	/* After a crash, let the modem write its report first. */
+	flush_work(&cc->crash_work);
 	guard(mutex)(&cc->lock);
 	stop_modem(cc, MTK_CCCI_OFF);
 }
@@ -274,6 +333,7 @@ static ssize_t power_write(struct file *file, const char __user *buf, size_t len
 	ret = kstrtobool_from_user(buf, len, &on);
 	if (ret)
 		return ret;
+	flush_work(&cc->crash_work);
 	ret = mutex_lock_interruptible(&cc->lock);
 	if (ret)
 		return ret;
@@ -440,6 +500,12 @@ static int report_show(struct seq_file *s, void *unused)
 }
 DEFINE_SHOW_ATTRIBUTE(report);
 
+static int crash_set(void *data, u64 val)
+{
+	return mtk_ccci_ccif_crash(data);
+}
+DEFINE_DEBUGFS_ATTRIBUTE(crash_fops, NULL, crash_set, "%llu\n");
+
 static int mtk_ccci_probe(struct platform_device *pdev)
 {
 	struct mtk_ccci *cc;
@@ -453,6 +519,8 @@ static int mtk_ccci_probe(struct platform_device *pdev)
 	spin_lock_init(&cc->irq_lock);
 	init_completion(&cc->started);
 	init_waitqueue_head(&cc->wait);
+	mutex_init(&cc->at_lock);
+	INIT_WORK(&cc->crash_work, crash_work);
 	platform_set_drvdata(pdev, cc);
 
 	ret = mtk_ccci_shm_init(cc);
@@ -465,6 +533,10 @@ static int mtk_ccci_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
+	cc->reboot_nb.notifier_call = reboot_event;
+	ret = devm_register_reboot_notifier(cc->dev, &cc->reboot_nb);
+	if (ret)
+		return ret;
 	ret = mtk_ccci_files_init(cc);
 	if (ret)
 		return dev_err_probe(cc->dev, ret, "cannot make the file device\n");
@@ -472,6 +544,7 @@ static int mtk_ccci_probe(struct platform_device *pdev)
 	cc->debugfs = debugfs_create_dir("mtk_ccci", NULL);
 	debugfs_create_file("layout", 0400, cc->debugfs, cc, &layout_fops);
 	debugfs_create_file("power", 0600, cc->debugfs, cc, &power_fops);
+	debugfs_create_file("crash", 0200, cc->debugfs, cc, &crash_fops);
 	debugfs_create_file("report", 0400, cc->debugfs, cc, &report_fops);
 	debugfs_create_file("status", 0400, cc->debugfs, cc, &status_fops);
 	return 0;
@@ -484,6 +557,7 @@ static void mtk_ccci_remove(struct platform_device *pdev)
 	mtk_ccci_files_exit(cc);
 	debugfs_remove_recursive(cc->debugfs);
 	stop_modem(cc, MTK_CCCI_OFF);
+	cancel_work_sync(&cc->crash_work);
 }
 
 /* Nothing keeps the modem's clocks and messages going during sleep yet. */

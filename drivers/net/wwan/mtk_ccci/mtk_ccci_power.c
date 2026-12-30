@@ -315,6 +315,9 @@ void mtk_ccci_power_off(struct mtk_ccci *cc)
 		mtk_ccci_ccif_stop(cc);
 	if (__test_and_clear_bit(ON_DOMAIN, &cc->on))
 		pm_runtime_put_sync_suspend(&cc->core_pdev->dev);
+	/* The runtime PM core does not say so. */
+	if (cc->domain_on)
+		dev_err(cc->dev, "the modem's power does not go off\n");
 	if (__test_and_clear_bit(ON_RADIO, &cc->on))
 		secure_call(cc, SMC_FLIGHT_MODE, 1);
 	if (__test_and_clear_bit(ON_MODEM_CLKS, &cc->on))
@@ -346,13 +349,26 @@ static irqreturn_t wdt_irq(int irq, void *data)
 	    cc->state == MTK_CCCI_READY)
 		cc->state = MTK_CCCI_FAILED;
 	wake_up_interruptible(&cc->wait);
+	schedule_work(&cc->crash_work);
 	return IRQ_HANDLED;
+}
+
+static int domain_event(struct notifier_block *nb, unsigned long action, void *data)
+{
+	struct mtk_ccci *cc = container_of(nb, struct mtk_ccci, domain_nb);
+
+	if (action == GENPD_NOTIFY_ON)
+		cc->domain_on = true;
+	else if (action == GENPD_NOTIFY_OFF)
+		cc->domain_on = false;
+	return NOTIFY_OK;
 }
 
 static void detach_core(void *data)
 {
 	struct platform_device *core = data;
 
+	dev_pm_genpd_remove_notifier(&core->dev);
 	pm_runtime_disable(&core->dev);
 	pm_genpd_remove_device(&core->dev);
 	of_platform_device_destroy(&core->dev, NULL);
@@ -391,6 +407,13 @@ static int attach_core(struct mtk_ccci *cc)
 	 * PM core away: mtk_ccci_suspend() refuses to sleep while this one is on.
 	 */
 	dev_pm_syscore_device(&cc->core_pdev->dev, true);
+	cc->domain_nb.notifier_call = domain_event;
+	ret = dev_pm_genpd_add_notifier(&cc->core_pdev->dev, &cc->domain_nb);
+	if (ret) {
+		pm_genpd_remove_device(&cc->core_pdev->dev);
+		of_platform_device_destroy(&cc->core_pdev->dev, NULL);
+		return dev_err_probe(cc->dev, ret, "cannot watch the power domain\n");
+	}
 	pm_runtime_enable(&cc->core_pdev->dev);
 	return devm_add_action_or_reset(cc->dev, detach_core, cc->core_pdev);
 }

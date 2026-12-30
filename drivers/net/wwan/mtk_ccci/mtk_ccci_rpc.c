@@ -8,6 +8,7 @@
 #include <linux/array_size.h>
 #include <linux/minmax.h>
 #include <linux/errno.h>
+#include <linux/math.h>
 #include <linux/random.h>
 #include <linux/string.h>
 #include <linux/unaligned.h>
@@ -19,6 +20,8 @@
 #define RPC_GPIO_NUMBER		0x4002
 #define RPC_ADC_NUMBER		0x4003
 #define RPC_IRQ_ATTR		0x4005
+#define RPC_BOARD_PROPERTY	0x400e
+#define RPC_SYSTEM_PROPERTY	MTK_CCCI_RPC_PROPERTY
 #define RPC_RANDOM		0x4012
 #define RPC_REPLY		0xffff0000
 
@@ -56,6 +59,10 @@ static const struct { const char *name; int number; } gpios[] = {
 };
 
 #define ADC_CHANNEL		2
+
+/* A property of the board: a number and a string of 64. This is for "none". */
+#define PROPERTY_LEN		68
+#define PROPERTY_NONE		0x0f
 
 /* The interrupts that tell of a SIM card: number, debounce time in ms,
  * polarity, sensitivity, socket type, dedicated, source pin
@@ -98,8 +105,11 @@ static int irq_attr(const struct piece *name, u32 attr, int *value)
 	return RPC_NO_IRQ_NAME;
 }
 
-/* Returns how many words the reply has. An error is there twice. */
-static int answer(u32 op, const struct piece *in, int count, int *out)
+/*
+ * Returns how many pieces the reply has: mostly words, @last is the length of
+ * the last one. An error is there twice.
+ */
+static int answer(u32 op, const struct piece *in, int count, int *out, u32 *last)
 {
 	switch (op) {
 	case RPC_TDD_IRQ_NUMBER:
@@ -121,6 +131,18 @@ static int answer(u32 op, const struct piece *in, int count, int *out)
 		if (out[0])
 			out[1] = out[0];
 		return 2;
+	case RPC_BOARD_PROPERTY:
+		out[0] = count < 1 ? RPC_BAD_PARAM : 0;
+		out[1] = out[0];
+		if (!out[0]) {
+			memset(&out[1], PROPERTY_NONE, PROPERTY_LEN);
+			*last = PROPERTY_LEN;
+		}
+		return 2;
+	case RPC_SYSTEM_PROPERTY:
+		/* The length of the value, then the value: an empty string */
+		*last = 1;
+		return 2;
 	case RPC_RANDOM:
 		out[0] = 0;
 		out[1] = get_random_u32();
@@ -141,9 +163,10 @@ int mtk_ccci_rpc_answer(const void *req, size_t len, void *reply, size_t size)
 	const struct mtk_ccci_hdr *hdr = req;
 	struct piece in[RPC_PIECES_MAX];
 	size_t left, off = RPC_PIECES;
-	int i, words, out[2] = {};
+	int i, pieces, out[1 + PROPERTY_LEN / 4] = {};
 	struct mtk_ccci_hdr *to = reply;
-	u32 op, count;
+	u32 op, count, last = 4;
+	void *p;
 
 	if (len < RPC_PIECES || le32_to_cpu(hdr->extra) > RPC_BUFFERS)
 		return -EBADMSG;
@@ -163,17 +186,22 @@ int mtk_ccci_rpc_answer(const void *req, size_t len, void *reply, size_t size)
 		off = min(len, off + 4 + ALIGN(in[i].len, 4));
 	}
 
-	words = answer(op, in, count, out);
-	if (size < RPC_PIECES + 8 * words)
+	pieces = answer(op, in, count, out, &last);
+	len = RPC_PIECES + 8 * (pieces - 1) + 4 + ALIGN(last, 4);
+	if (size < len)
 		return -ENOSPC;
 	memset(to, 0, sizeof(*to));
-	to->len = cpu_to_le32(RPC_PIECES + 8 * words);
+	to->len = cpu_to_le32(len);
 	to->extra = hdr->extra;
 	put_unaligned_le32(op | RPC_REPLY, reply + MTK_CCCI_HDR_LEN);
-	put_unaligned_le32(words, reply + MTK_CCCI_HDR_LEN + 4);
-	for (i = 0; i < words; i++) {
-		put_unaligned_le32(4, reply + RPC_PIECES + 8 * i);
-		put_unaligned_le32(out[i], reply + RPC_PIECES + 8 * i + 4);
-	}
-	return RPC_PIECES + 8 * words;
+	put_unaligned_le32(pieces, reply + MTK_CCCI_HDR_LEN + 4);
+	p = reply + RPC_PIECES;
+	for (i = 0; i < pieces; i++, p += 8)
+		put_unaligned_le32(i == pieces - 1 ? last : 4, p);
+	p = reply + RPC_PIECES + 4;
+	for (i = 0; i < pieces - 1; i++, p += 8)
+		put_unaligned_le32(out[i], p);
+	for (i = 0; i < DIV_ROUND_UP(last, 4); i++)
+		put_unaligned_le32(out[pieces - 1 + i], p + 4 * i);
+	return len;
 }

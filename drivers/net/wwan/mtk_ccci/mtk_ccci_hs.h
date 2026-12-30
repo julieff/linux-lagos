@@ -13,6 +13,9 @@ struct mtk_ccci_hs_info {
 	u32 nc_size;
 	u32 c_addr;
 	u32 c_size;
+	u32 udc_data;		/* offset in the uncached area */
+	u32 udc_data_size;
+	u32 udc_table_size;	/* at the end of the cached area */
 	u32 random;
 	u64 seconds;		/* since 1970 */
 };

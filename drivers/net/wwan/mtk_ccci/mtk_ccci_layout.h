@@ -19,6 +19,11 @@ enum mtk_ccci_area_id {
 #define MTK_CCCI_NC_DBG_SIZE		0x02800
 #define MTK_CCCI_NC_RUNTIME		0x0e800
 #define MTK_CCCI_NC_DBM			0x0ff50
+#define MTK_CCCI_NC_NETD		0x19000
+#define MTK_CCCI_NC_USB			0x1a000
+#define MTK_CCCI_NC_AUDIO		0x1b000
+#define MTK_CCCI_NC_AUDIO_SIZE		0x0d000
+#define MTK_CCCI_NC_DFD			0x100000	/* then UDC data */
 #define MTK_CCCI_NC_RINGS		0x28000
 #define MTK_CCCI_NC_RINGS_SIZE		(721 * SZ_1K)
 #define MTK_CCCI_NC_EXP_RINGS		0xdc400

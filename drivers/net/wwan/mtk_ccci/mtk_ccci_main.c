@@ -54,15 +54,15 @@ static void stop_modem(struct mtk_ccci *cc, enum mtk_ccci_state state)
 	mtk_ccci_power_off(cc);
 }
 
-/* Where the modem sees the cached area: the bootloader has decided that. */
-static u32 cached_offset(struct mtk_ccci *cc)
+/* A number that the bootloader has left, or @other */
+static u32 tag_word(struct mtk_ccci *cc, const char *name, unsigned int index, u32 other)
 {
 	const void *data;
 	size_t len;
 
-	if (mtk_ccci_tag_get(&cc->tags, "md1_smem_cahce_offset", sizeof(u32), &data, &len))
-		return SZ_128M;
-	return get_unaligned_le32(data);
+	if (mtk_ccci_tag_get(&cc->tags, name, 4 * index + 4, &data, &len))
+		return other;
+	return get_unaligned_le32(data + 4 * index);
 }
 
 static int answer_modem(struct mtk_ccci *cc)
@@ -70,14 +70,26 @@ static int answer_modem(struct mtk_ccci *cc)
 	struct mtk_ccci_hs_info info = {
 		.nc_addr = mtk_ccci_nc_modem_addr(cc->area[MTK_CCCI_NC].phys, 0),
 		.nc_size = cc->area[MTK_CCCI_NC].size,
-		.c_addr = MTK_CCCI_MODEM_SHARED + cached_offset(cc),
+		/* The bootloader has decided where the modem sees the cached area. */
+		.c_addr = MTK_CCCI_MODEM_SHARED +
+			  tag_word(cc, "md1_smem_cahce_offset", 0, SZ_128M),
 		.c_size = cc->area[MTK_CCCI_C].size,
+		.udc_data = MTK_CCCI_NC_DFD + tag_word(cc, "smem_dfd_size", 0, 0),
+		.udc_data_size = tag_word(cc, "udc_layout", 0, 0),
+		.udc_table_size = tag_word(cc, "udc_layout", 1, 0),
 		.random = get_random_u32(),
 		.seconds = ktime_get_real_seconds(),
 	};
 	u32 msg[MTK_CCCI_QUERY_LEN / 4];
 	int ret;
 
+	if (info.udc_data > info.nc_size || info.udc_data_size > info.nc_size - info.udc_data ||
+	    info.udc_table_size > info.c_size) {
+		dev_err(cc->dev, "the bootloader's sizes do not fit\n");
+		return -EINVAL;
+	}
+	dev_dbg(cc->dev, "cached 0x%x+0x%x, udc 0x%x+0x%x, table 0x%x\n", info.c_addr,
+		info.c_size, info.udc_data, info.udc_data_size, info.udc_table_size);
 	ret = mtk_ccci_hs_answer(cc->hs1, &info,
 				 cc->area[MTK_CCCI_NC].virt + MTK_CCCI_NC_RUNTIME,
 				 MTK_CCCI_RUNTIME_SIZE);
@@ -121,6 +133,9 @@ static void answer_rpc(struct mtk_ccci *cc, const void *msg, size_t len)
 	u8 reply[128];
 	int ret;
 
+	if (len > sizeof(struct mtk_ccci_hdr) + 12 &&
+	    get_unaligned_le32(msg + sizeof(struct mtk_ccci_hdr)) == MTK_CCCI_RPC_PROPERTY)
+		dev_dbg(cc->dev, "property %*pE\n", (int)min(len - 28, 64), msg + 28);
 	ret = mtk_ccci_rpc_answer(msg, len, reply, sizeof(reply));
 	if (ret > 0)
 		ret = mtk_ccci_send(cc, CH_RPC_TX, reply, ret);
@@ -146,6 +161,8 @@ void mtk_ccci_receive(struct mtk_ccci *cc, const void *msg, size_t len)
 	}
 	if (!mtk_ccci_is_hs2(msg, len))
 		return;
+	/* Until now the modem had the highest core voltage. */
+	mtk_ccci_power_settle(cc);
 	guard(spinlock_irqsave)(&cc->irq_lock);
 	if (cc->state == MTK_CCCI_HANDSHAKE1)
 		cc->state = MTK_CCCI_READY;
@@ -197,10 +214,11 @@ static int start_modem(struct mtk_ccci *cc, enum mtk_ccci_step last)
 		stop_modem(cc, MTK_CCCI_FAILED);
 		return ret;
 	}
-	mtk_ccci_power_settle(cc);
 	dev_info(cc->dev, "the modem runs, after %u ms\n", cc->start_ms);
-	if (last < STEP_ANSWER)
+	if (last < STEP_ANSWER) {
+		mtk_ccci_power_settle(cc);
 		return 0;
+	}
 
 	cc->step = STEP_ANSWER;
 	ret = answer_modem(cc);
@@ -403,6 +421,19 @@ static int layout_show(struct seq_file *s, void *unused)
 }
 DEFINE_SHOW_ATTRIBUTE(layout);
 
+/* What the modem has left where it reports a crash. For the start of the
+ * uncached area this is all that it writes there itself.
+ */
+static int report_show(struct seq_file *s, void *unused)
+{
+	struct mtk_ccci *cc = s->private;
+
+	seq_hex_dump(s, "", DUMP_PREFIX_OFFSET, 16, 4, cc->area[MTK_CCCI_NC].virt,
+		     MTK_CCCI_NC_DBG + MTK_CCCI_NC_DBG_SIZE, true);
+	return 0;
+}
+DEFINE_SHOW_ATTRIBUTE(report);
+
 static int mtk_ccci_probe(struct platform_device *pdev)
 {
 	struct mtk_ccci *cc;
@@ -435,6 +466,7 @@ static int mtk_ccci_probe(struct platform_device *pdev)
 	cc->debugfs = debugfs_create_dir("mtk_ccci", NULL);
 	debugfs_create_file("layout", 0400, cc->debugfs, cc, &layout_fops);
 	debugfs_create_file("power", 0600, cc->debugfs, cc, &power_fops);
+	debugfs_create_file("report", 0400, cc->debugfs, cc, &report_fops);
 	debugfs_create_file("status", 0400, cc->debugfs, cc, &status_fops);
 	return 0;
 }

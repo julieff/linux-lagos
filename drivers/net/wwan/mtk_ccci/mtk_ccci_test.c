@@ -503,6 +503,9 @@ static const struct mtk_ccci_hs_info hs_info = {
 	.nc_size = 0x1070000,
 	.c_addr = 0x46000000,
 	.c_size = 0x1620000,
+	.udc_data = 0x900000,
+	.udc_data_size = 0x770000,
+	.udc_table_size = 0x20000,
 	.random = 0x12345678,
 	.seconds = 0x100000002,
 };
@@ -543,13 +546,32 @@ static void hs_answer_real(struct kunit *test)
 		{ 1, 2, 8, { 0x40000000, 0x10000 } },
 		{ 2, 2, 8, { 0x40028000, 738304 } },
 		{ 3, 1 },
+		{ 4, 1 },
+		{ 5, 2, 16 },
+		{ 6, 2, 16 },
 		{ 7, 2, 16, { 0x12345678 } },
-		{ 9, 1 },
+		{ 8, 2, 16 },
+		{ 9, 2, 16, { 0, 0x39 } },
 		{ 10, 2, 16, { 3 } },
 		{ 11, 2, 16, { 2, 1 } },
+		{ 12, 2, 16 },
+		{ 13, 1 },
+		{ 14, 1 },
+		{ 15, 1 },
+		{ 16, 2, 8 },
+		{ 17, 2, 8, { 0x40019000, 0x1000 } },
+		{ 18, 2, 8, { 0x4001a000, 0x1000 } },
+		{ 19, 2, 16 },
+		{ 20, 2, 4, { 3568 } },
+		{ 21, 1 },
+		{ 25, 2, 8 },
+		{ 26, 2, 8, { 0x4001b000, 0xd000 } },
 		{ 27, 2 },
 		{ 28, 2, 8, { 0x400dc400, 123904 } },
-		{ 34, 1 },
+		{ 29, 1 },
+		{ 30, 2, 8 },
+		{ 31, 1 },
+		{ 34, 2, 16, { 0x40900000, 0x770000, 0x47600000, 0x20000 } },
 		{ 35, 0 },
 		{ 63, 0 },
 	};
@@ -559,8 +581,8 @@ static void hs_answer_real(struct kunit *test)
 
 	KUNIT_ASSERT_NOT_NULL(test, list);
 	len = mtk_ccci_hs_answer(hs1_real(test), &hs_info, list, MTK_CCCI_RUNTIME_SIZE);
-	/* 64 entries, and data for features 0, 1, 2, 7, 10, 11 and 28 */
-	KUNIT_ASSERT_EQ(test, len, 64 * 8 + 4 * 16 + 3 * 8);
+	/* 64 entries; 11 have 16 bytes of data, 9 have 8, and one has 4 */
+	KUNIT_ASSERT_EQ(test, len, 64 * 8 + 11 * 16 + 9 * 8 + 4);
 	for (i = 0; i < ARRAY_SIZE(want); i++) {
 		entry = hs_entry(test, list, len, want[i].id);
 		KUNIT_EXPECT_EQ_MSG(test, entry[1], want[i].support, "feature %u", want[i].id);
@@ -578,10 +600,10 @@ static void hs_answer_refuses(struct kunit *test)
 	u8 *hs1 = hs1_real(test);
 
 	KUNIT_ASSERT_NOT_NULL(test, list);
-	KUNIT_EXPECT_EQ(test, mtk_ccci_hs_answer(hs1, &hs_info, list, 599), -ENOSPC);
-	KUNIT_EXPECT_EQ(test, mtk_ccci_hs_answer(hs1, &hs_info, list, 600), 600);
+	KUNIT_EXPECT_EQ(test, mtk_ccci_hs_answer(hs1, &hs_info, list, 763), -ENOSPC);
+	KUNIT_EXPECT_EQ(test, mtk_ccci_hs_answer(hs1, &hs_info, list, 764), 764);
 	/* The modem insists on something that we do not have. */
-	hs1[20 + 9] = 2;
+	hs1[20 + 14] = 2;
 	KUNIT_EXPECT_EQ(test, mtk_ccci_hs_answer(hs1, &hs_info, list, MTK_CCCI_RUNTIME_SIZE),
 			-EOPNOTSUPP);
 	/* A newer version of something optional: no; of something required: refuse. */
@@ -740,6 +762,42 @@ static void rpc_unknown(struct kunit *test)
 					  reply, sizeof(reply)), 0x4005, -2);
 }
 
+/* A property of a node that the board does not have */
+static void rpc_board_property(struct kunit *test)
+{
+	u8 req[256], reply[256], in[66] = { 1, 0, 'x' };
+	const void *data[1] = { in };
+	u32 len = sizeof(in);
+
+	KUNIT_ASSERT_EQ(test, mtk_ccci_rpc_answer(req, rpc_request(req, 0x400e, 1, data, &len),
+						  reply, sizeof(reply)), 104);
+	KUNIT_EXPECT_EQ(test, get_unaligned_le32(reply + 20), 2);
+	KUNIT_EXPECT_EQ(test, get_unaligned_le32(reply + 24), 4);
+	KUNIT_EXPECT_EQ(test, get_unaligned_le32(reply + 28), 0);
+	KUNIT_EXPECT_EQ(test, get_unaligned_le32(reply + 32), 68);
+	KUNIT_EXPECT_NULL(test, memchr_inv(reply + 36, 0x0f, 68));
+	KUNIT_EXPECT_EQ(test, mtk_ccci_rpc_answer(req, rpc_request(req, 0x400e, 1, data, &len),
+						  reply, 103), -ENOSPC);
+}
+
+/* A property of Android: how long its value is, and the value. All are empty. */
+static void rpc_system_property(struct kunit *test)
+{
+	const void *data[1] = { "ro.vendor.x" };
+	u8 req[256], reply[256];
+	u32 len = 12;
+
+	memset(reply, 0xa5, sizeof(reply));
+	KUNIT_ASSERT_EQ(test, mtk_ccci_rpc_answer(req, rpc_request(req, 0x400f, 1, data, &len),
+						  reply, sizeof(reply)), 40);
+	KUNIT_EXPECT_EQ(test, get_unaligned_le32(reply + 4), 40);
+	KUNIT_EXPECT_EQ(test, get_unaligned_le32(reply + 20), 2);
+	KUNIT_EXPECT_EQ(test, get_unaligned_le32(reply + 24), 4);
+	KUNIT_EXPECT_EQ(test, get_unaligned_le32(reply + 28), 0);
+	KUNIT_EXPECT_EQ(test, get_unaligned_le32(reply + 32), 1);
+	KUNIT_EXPECT_EQ(test, get_unaligned_le32(reply + 36), 0);
+}
+
 static void rpc_malformed(struct kunit *test)
 {
 	static const struct { u32 off, value; } wrong[] = {
@@ -800,6 +858,8 @@ static struct kunit_case mtk_ccci_cases[] = {
 	KUNIT_CASE(rpc_sim_detect),
 	KUNIT_CASE(rpc_numbers),
 	KUNIT_CASE(rpc_unknown),
+	KUNIT_CASE(rpc_board_property),
+	KUNIT_CASE(rpc_system_property),
 	KUNIT_CASE(rpc_malformed),
 	{}
 };

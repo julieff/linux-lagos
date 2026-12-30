@@ -549,6 +549,16 @@
 	};
 };
 
+/*
+ * The SIM cards and the radio. The modem switches these supplies through its own
+ * way to the PMIC, and Linux would switch them off again as unused.
+ */
+/delete-node/ &mt6358_vsim1_reg;
+/delete-node/ &mt6358_vsim2_reg;
+/delete-node/ &mt6358_vrf12_reg;
+/delete-node/ &mt6358_vrf18_reg;
+/delete-node/ &mt6358_vfe28_reg;
+
 &mt6358_vaux18_reg {
 	regulator-always-on;
 };

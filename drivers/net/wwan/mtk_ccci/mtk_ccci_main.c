@@ -62,6 +62,7 @@ static void stop_modem(struct mtk_ccci *cc, enum mtk_ccci_state state)
 	/* First the state, so that a message on the way is not taken for new. */
 	set_state(cc, state);
 	mtk_ccci_at_stop(cc);
+	mtk_ccci_net_stop(cc);
 	mtk_ccci_power_off(cc);
 }
 
@@ -202,6 +203,7 @@ void mtk_ccci_receive(struct mtk_ccci *cc, const void *msg, size_t len)
 		if (cc->state == MTK_CCCI_HANDSHAKE1)
 			cc->state = MTK_CCCI_READY;
 	mtk_ccci_at_start(cc);
+	mtk_ccci_net_start(cc);
 }
 
 /* The modem has crashed. Switch it off; whoever wants it back starts it again. */
@@ -238,6 +240,7 @@ static int start_modem(struct mtk_ccci *cc, enum mtk_ccci_step last)
 	if (cc->on && get_state(cc) != MTK_CCCI_FAILED)
 		return -EBUSY;
 	mtk_ccci_at_stop(cc);
+	mtk_ccci_net_stop(cc);
 	mtk_ccci_power_off(cc);
 	if (cc->domain_on)
 		return -EIO;
@@ -368,6 +371,7 @@ static int status_show(struct seq_file *s, void *unused)
 	seq_printf(s, "start time: %u ms\n", cc->start_ms);
 	seq_printf(s, "boot status: 0x%08x 0x%08x\n", cc->boot_status[0], cc->boot_status[1]);
 	seq_printf(s, "pending channels: 0x%08x\n", cc->rchnum);
+	mtk_ccci_net_show(cc, s);
 	guard(spinlock_irqsave)(&cc->irq_lock);
 	for (i = 0; i < MTK_CCCI_CHANNELS; i++)
 		if (cc->irqs[i])
@@ -533,6 +537,9 @@ static int mtk_ccci_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 	ret = mtk_ccci_ccif_init(cc);
+	if (ret)
+		return ret;
+	ret = mtk_ccci_net_init(cc);
 	if (ret)
 		return ret;
 

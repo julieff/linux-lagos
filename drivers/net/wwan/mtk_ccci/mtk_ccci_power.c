@@ -62,6 +62,7 @@ enum {
 	ON_MAILBOX_SMC,
 	ON_MAILBOX_CLKS,
 	ON_MAILBOX,
+	ON_DATA,
 	ON_VCORE,
 	ON_VMODEM,
 	ON_MODEM_CLKS,
@@ -132,6 +133,10 @@ static int step_mailbox(struct mtk_ccci *cc)
 	if (ret)
 		return ret;
 	__set_bit(ON_MAILBOX, &cc->on);
+	ret = mtk_ccci_dma_on(cc);
+	if (ret)
+		return ret;
+	__set_bit(ON_DATA, &cc->on);
 	return 0;
 }
 
@@ -327,6 +332,8 @@ void mtk_ccci_power_off(struct mtk_ccci *cc)
 	/* The runtime PM core does not say so. */
 	if (cc->domain_on)
 		dev_err(cc->dev, "the modem's power does not go off\n");
+	if (__test_and_clear_bit(ON_DATA, &cc->on))
+		mtk_ccci_dma_off(cc);
 	if (__test_and_clear_bit(ON_RADIO, &cc->on))
 		secure_call(cc, SMC_FLIGHT_MODE, 1);
 	if (__test_and_clear_bit(ON_MODEM_CLKS, &cc->on))
@@ -458,7 +465,7 @@ int mtk_ccci_power_init(struct mtk_ccci *cc)
 	cc->apmixed = syscon_regmap_lookup_by_phandle(dev->of_node, "mediatek,apmixedsys");
 	if (IS_ERR(cc->apmixed))
 		return dev_err_probe(dev, PTR_ERR(cc->apmixed), "no apmixedsys\n");
-	cc->mailbox_reset = devm_reset_control_get_exclusive(dev, NULL);
+	cc->mailbox_reset = devm_reset_control_get_exclusive(dev, "ccif");
 	if (IS_ERR(cc->mailbox_reset))
 		return dev_err_probe(dev, PTR_ERR(cc->mailbox_reset), "no reset\n");
 	cc->vcore = devm_regulator_get(dev, "vcore");

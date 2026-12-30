@@ -20,11 +20,13 @@
 
 struct dentry;
 struct device;
+struct mtk_ccci_net;
 struct platform_device;
 struct regmap;
 struct regulator;
 struct wwan_port;
 struct reset_control;
+struct seq_file;
 
 #define MTK_CCCI_CHANNELS	24	/* of the mailbox */
 #define MTK_CCCI_MSG_CHANNELS	256	/* of messages */
@@ -131,6 +133,8 @@ struct mtk_ccci {
 	struct wwan_port *at_port;
 	bool at_open;
 
+	struct mtk_ccci_net *net;
+
 	struct work_struct crash_work;
 	struct notifier_block domain_nb;
 	bool domain_on;			/* as the power domain itself reports */
@@ -176,6 +180,13 @@ void mtk_ccci_files_receive(struct mtk_ccci *cc, const void *msg, size_t len);
 void mtk_ccci_at_start(struct mtk_ccci *cc);
 void mtk_ccci_at_stop(struct mtk_ccci *cc);
 void mtk_ccci_at_receive(struct mtk_ccci *cc, const void *msg, size_t len);
+
+int mtk_ccci_net_init(struct mtk_ccci *cc);
+void mtk_ccci_net_start(struct mtk_ccci *cc);
+void mtk_ccci_net_stop(struct mtk_ccci *cc);
+void mtk_ccci_net_show(struct mtk_ccci *cc, struct seq_file *s);
+int mtk_ccci_dma_on(struct mtk_ccci *cc);
+void mtk_ccci_dma_off(struct mtk_ccci *cc);
 
 int mtk_ccci_power_init(struct mtk_ccci *cc);
 int mtk_ccci_power_on(struct mtk_ccci *cc, enum mtk_ccci_step last);

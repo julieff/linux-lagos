@@ -5,6 +5,7 @@ config MTK_CCCI
 	depends on ARCH_MEDIATEK && OF && HAVE_ARM_SMCCC && DEBUG_FS
 	depends on PM_GENERIC_DOMAINS && WWAN
 	select MFD_SYSCON
+	select PAGE_POOL
 	select REGMAP_MMIO
 	help
 	  Driver for the modem inside MediaTek's MT6768. It shares memory and a

@@ -2,10 +2,12 @@
 /* KUnit tests for the MediaTek CCCI modem driver. */
 
 #include <kunit/test.h>
+#include <linux/if_ether.h>
 #include <linux/sizes.h>
 #include <linux/string.h>
 #include <linux/unaligned.h>
 
+#include "mtk_ccci_dma.h"
 #include "mtk_ccci_hs.h"
 #include "mtk_ccci_layout.h"
 #include "mtk_ccci_ring.h"
@@ -828,6 +830,193 @@ static void rpc_malformed(struct kunit *test)
 	KUNIT_EXPECT_EQ(test, mtk_ccci_rpc_answer(req, len, reply, 39), -ENOSPC);
 }
 
+#define DMA_BASE	0x923456780ULL	/* above 4 GiB */
+
+static void dma_ring(struct kunit *test, struct mtk_ccci_dma_ring *ring, u32 count, u32 rx_size)
+{
+	void *desc = kunit_kcalloc(test, count, MTK_CCCI_DESC_LEN, GFP_KERNEL);
+
+	KUNIT_ASSERT_NOT_NULL(test, desc);
+	memset(desc, 0xff, count * MTK_CCCI_DESC_LEN);
+	mtk_ccci_dma_ring_init(ring, desc, DMA_BASE, count, rx_size);
+}
+
+static u8 *dma_desc(struct mtk_ccci_dma_ring *ring, u32 i)
+{
+	return (u8 *)ring->desc + i * MTK_CCCI_DESC_LEN;
+}
+
+/* What the engine does with a descriptor when it has finished */
+static void dma_finish(struct mtk_ccci_dma_ring *ring, u32 i, u16 len)
+{
+	put_unaligned_le16(len, dma_desc(ring, i) + 12);
+	dma_desc(ring, i)[0] &= ~1;
+}
+
+static void dma_circle(struct kunit *test)
+{
+	static const u8 tx[2][16] = {
+		{ 0x80, 0, 0x90, 0, 0x90, 0x67, 0x45, 0x23 },
+		{ 0x80, 0, 0x90, 0, 0x80, 0x67, 0x45, 0x23 },
+	};
+	static const u8 rx[2][16] = {
+		{ 0x80, 0, 0x00, 0x0e, 0x90, 0x67, 0x45, 0x23, [14] = 0x90 },
+		{ 0x80, 0, 0x00, 0x0e, 0x80, 0x67, 0x45, 0x23, [14] = 0x90 },
+	};
+	struct mtk_ccci_dma_ring ring;
+
+	dma_ring(test, &ring, 2, 0);
+	KUNIT_EXPECT_MEMEQ(test, ring.desc, tx, sizeof(tx));
+	dma_ring(test, &ring, 2, 3584);
+	KUNIT_EXPECT_MEMEQ(test, ring.desc, rx, sizeof(rx));
+}
+
+static void dma_tx_format(struct kunit *test)
+{
+	static const u8 want[16] = {
+		0x81, 0, 0x9a, 0x03, 0x90, 0x67, 0x45, 0x23,
+		0xef, 0xcd, 0xab, 0x89, 0xdc, 0x05, 0, 0,
+	};
+	struct mtk_ccci_dma_ring ring;
+
+	dma_ring(test, &ring, 4, 0);
+	KUNIT_EXPECT_EQ(test, mtk_ccci_dma_tx_put(&ring, 0xa89abcdefULL, 1500, 3), 0);
+	KUNIT_EXPECT_MEMEQ(test, dma_desc(&ring, 0), want, sizeof(want));
+	/* The upper bits of the last address must not stay behind. */
+	dma_finish(&ring, 0, 1500);
+	KUNIT_EXPECT_EQ(test, mtk_ccci_dma_tx_done(&ring), 0);
+	KUNIT_EXPECT_EQ(test, mtk_ccci_dma_tx_put(&ring, 0x1000, 40, 0), 1);
+	KUNIT_EXPECT_EQ(test, dma_desc(&ring, 1)[2], 0x90);
+	KUNIT_EXPECT_EQ(test, dma_desc(&ring, 1)[3], 0);
+}
+
+static void dma_rx_format(struct kunit *test)
+{
+	static const u8 want[16] = {
+		0x81, 0, 0x00, 0x0e, 0x90, 0x67, 0x45, 0x23,
+		0xef, 0xcd, 0xab, 0x89, 0, 0, 0x9a, 0,
+	};
+	struct mtk_ccci_dma_ring ring;
+
+	dma_ring(test, &ring, 4, 3584);
+	KUNIT_EXPECT_EQ(test, mtk_ccci_dma_rx_put(&ring, 0xa89abcdefULL), 0);
+	KUNIT_EXPECT_MEMEQ(test, dma_desc(&ring, 0), want, sizeof(want));
+}
+
+static void dma_tx_refuses(struct kunit *test)
+{
+	struct mtk_ccci_dma_ring ring;
+	u8 before[4 * MTK_CCCI_DESC_LEN];
+
+	dma_ring(test, &ring, 4, 0);
+	memcpy(before, ring.desc, sizeof(before));
+	KUNIT_EXPECT_EQ(test, mtk_ccci_dma_tx_put(&ring, 0x1000, 0, 0), -EINVAL);
+	KUNIT_EXPECT_EQ(test, mtk_ccci_dma_tx_put(&ring, 0x1000, 0x10000, 0), -EINVAL);
+	KUNIT_EXPECT_EQ(test, mtk_ccci_dma_tx_put(&ring, 0x1000, 40, 32), -EINVAL);
+	KUNIT_EXPECT_EQ(test, mtk_ccci_dma_tx_put(&ring, BIT_ULL(36), 40, 0), -EINVAL);
+	KUNIT_EXPECT_MEMEQ(test, ring.desc, before, sizeof(before));
+	KUNIT_EXPECT_EQ(test, mtk_ccci_dma_space(&ring), 3);
+}
+
+static void dma_full_and_empty(struct kunit *test)
+{
+	struct mtk_ccci_dma_ring ring;
+	int i;
+
+	dma_ring(test, &ring, 4, 0);
+	KUNIT_EXPECT_EQ(test, mtk_ccci_dma_tx_done(&ring), -EAGAIN);
+	for (i = 0; i < 3; i++) {
+		KUNIT_EXPECT_EQ(test, mtk_ccci_dma_space(&ring), 3 - i);
+		KUNIT_EXPECT_EQ(test, mtk_ccci_dma_tx_put(&ring, 0x1000, 40, 0), i);
+	}
+	KUNIT_EXPECT_EQ(test, mtk_ccci_dma_space(&ring), 0);
+	KUNIT_EXPECT_EQ(test, mtk_ccci_dma_tx_put(&ring, 0x1000, 40, 0), -ENOSPC);
+	/* The free one stops the engine. */
+	KUNIT_EXPECT_EQ(test, dma_desc(&ring, 3)[0] & 1, 0);
+}
+
+/* The engine finishes in order. One that is not done holds up those behind it. */
+static void dma_not_ours_yet(struct kunit *test)
+{
+	struct mtk_ccci_dma_ring ring;
+	u32 len = 99;
+
+	dma_ring(test, &ring, 4, 3584);
+	KUNIT_EXPECT_EQ(test, mtk_ccci_dma_rx_take(&ring, &len), -EAGAIN);
+	mtk_ccci_dma_rx_put(&ring, 0x1000);
+	mtk_ccci_dma_rx_put(&ring, 0x2000);
+	KUNIT_EXPECT_EQ(test, mtk_ccci_dma_rx_take(&ring, &len), -EAGAIN);
+	dma_finish(&ring, 1, 60);
+	KUNIT_EXPECT_EQ(test, mtk_ccci_dma_rx_take(&ring, &len), -EAGAIN);
+	dma_finish(&ring, 0, 50);
+	KUNIT_EXPECT_EQ(test, mtk_ccci_dma_rx_take(&ring, &len), 0);
+	KUNIT_EXPECT_EQ(test, len, 50);
+	KUNIT_EXPECT_EQ(test, mtk_ccci_dma_rx_take(&ring, &len), 1);
+	KUNIT_EXPECT_EQ(test, len, 60);
+	KUNIT_EXPECT_EQ(test, mtk_ccci_dma_rx_take(&ring, &len), -EAGAIN);
+}
+
+static void dma_around_the_end(struct kunit *test)
+{
+	struct mtk_ccci_dma_ring ring;
+	u32 len;
+	int i;
+
+	dma_ring(test, &ring, 4, 3584);
+	mtk_ccci_dma_rx_put(&ring, 0x1000);
+	for (i = 0; i < 11; i++) {
+		KUNIT_ASSERT_EQ(test, mtk_ccci_dma_rx_put(&ring, 0x1000), (i + 1) % 4);
+		KUNIT_EXPECT_EQ(test, get_unaligned_le16(dma_desc(&ring, (i + 1) % 4) + 12), 0);
+		dma_finish(&ring, i % 4, 100 + i);
+		KUNIT_ASSERT_EQ(test, mtk_ccci_dma_rx_take(&ring, &len), i % 4);
+		KUNIT_EXPECT_EQ(test, len, 100 + i);
+	}
+}
+
+/* The buffer comes back in any case, a wrong length as nothing. */
+static void dma_rx_too_long(struct kunit *test)
+{
+	struct mtk_ccci_dma_ring ring;
+	u32 len;
+
+	dma_ring(test, &ring, 4, 3584);
+	mtk_ccci_dma_rx_put(&ring, 0x1000);
+	mtk_ccci_dma_rx_put(&ring, 0x2000);
+	dma_finish(&ring, 0, 3585);
+	put_unaligned_le16(0xffff, dma_desc(&ring, 0) + 2);
+	dma_finish(&ring, 1, 3584);
+	KUNIT_EXPECT_EQ(test, mtk_ccci_dma_rx_take(&ring, &len), 0);
+	KUNIT_EXPECT_EQ(test, len, 0);
+	KUNIT_EXPECT_EQ(test, mtk_ccci_dma_rx_take(&ring, &len), 1);
+	KUNIT_EXPECT_EQ(test, len, 3584);
+}
+
+static void packet_check(struct kunit *test)
+{
+	u8 v4[24] = { 1, 0, 0, 0xe0, 0x45 }, v6[44] = { 1, 0, 0, 0x20, 0x60 };
+	unsigned int link = 99;
+
+	KUNIT_EXPECT_EQ(test, mtk_ccci_packet_check(v4, sizeof(v4), &link), ETH_P_IP);
+	KUNIT_EXPECT_EQ(test, link, 0);
+	KUNIT_EXPECT_EQ(test, mtk_ccci_packet_check(v6, sizeof(v6), &link), ETH_P_IPV6);
+	KUNIT_EXPECT_EQ(test, link, 0);
+
+	KUNIT_EXPECT_EQ(test, mtk_ccci_packet_check(v4, 0, &link), -EBADMSG);
+	KUNIT_EXPECT_EQ(test, mtk_ccci_packet_check(v4, 3, &link), -EBADMSG);
+	KUNIT_EXPECT_EQ(test, mtk_ccci_packet_check(v4, 4, &link), -EBADMSG);
+	KUNIT_EXPECT_EQ(test, mtk_ccci_packet_check(v4, 23, &link), -EBADMSG);
+	KUNIT_EXPECT_EQ(test, mtk_ccci_packet_check(v6, 43, &link), -EBADMSG);
+	v4[4] = 0x55;
+	KUNIT_EXPECT_EQ(test, mtk_ccci_packet_check(v4, sizeof(v4), &link), -EBADMSG);
+	/* A link of its own, for example for picture messages */
+	v6[3] = 0x21;
+	KUNIT_EXPECT_EQ(test, mtk_ccci_packet_check(v6, sizeof(v6), &link), ETH_P_IPV6);
+	KUNIT_EXPECT_EQ(test, link, 1);
+	v6[3] = 0xff;
+	KUNIT_EXPECT_EQ(test, mtk_ccci_packet_check(v6, sizeof(v6), &link), ETH_P_IPV6);
+	KUNIT_EXPECT_EQ(test, link, 31);
+}
+
 static struct kunit_case mtk_ccci_cases[] = {
 	KUNIT_CASE(tags_v2),
 	KUNIT_CASE(tags_v1),
@@ -864,6 +1053,15 @@ static struct kunit_case mtk_ccci_cases[] = {
 	KUNIT_CASE(rpc_board_property),
 	KUNIT_CASE(rpc_system_property),
 	KUNIT_CASE(rpc_malformed),
+	KUNIT_CASE(dma_circle),
+	KUNIT_CASE(dma_tx_format),
+	KUNIT_CASE(dma_rx_format),
+	KUNIT_CASE(dma_tx_refuses),
+	KUNIT_CASE(dma_full_and_empty),
+	KUNIT_CASE(dma_not_ours_yet),
+	KUNIT_CASE(dma_around_the_end),
+	KUNIT_CASE(dma_rx_too_long),
+	KUNIT_CASE(packet_check),
 	{}
 };
 

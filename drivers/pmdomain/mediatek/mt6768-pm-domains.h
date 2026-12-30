@@ -50,7 +50,7 @@ static const struct scpsys_domain_data scpsys_domain_data_mt6768[] = {
 		.ext_buck_iso_mask = BIT(0),
 		.pwr_sta_offs = 0x180,
 		.pwr_sta2nd_offs = 0x184,
-		.sram_pdn_bits = 0,
+		.sram_pdn_bits = BIT(8),	/* the memory of its DSPs */
 		.sram_pdn_ack_bits = 0,
 		.bp_cfg = {
 			BUS_PROT_WR_IGN(INFRA, MT6768_TOP_AXI_PROT_EN_MD1_STEP1,

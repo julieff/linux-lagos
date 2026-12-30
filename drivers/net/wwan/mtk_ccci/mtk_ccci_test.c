@@ -9,6 +9,7 @@
 #include "mtk_ccci_hs.h"
 #include "mtk_ccci_layout.h"
 #include "mtk_ccci_ring.h"
+#include "mtk_ccci_rpc.h"
 #include "mtk_ccci_tags.h"
 
 #define TAGS_SIZE	SZ_64K
@@ -627,6 +628,145 @@ static void hs2_known(struct kunit *test)
 	KUNIT_EXPECT_FALSE(test, mtk_ccci_is_hs2(msg, 16));
 }
 
+/* A request with the given pieces; words are passed as strings of 4 bytes. */
+static size_t rpc_request(u8 *req, u32 op, int count, const void **data, const u32 *lens)
+{
+	size_t off = 24;
+	int i;
+
+	memset(req, 0, 256);
+	put_unaligned_le16(32, req + 8);
+	put_unaligned_le32(1, req + 12);	/* the modem's buffer number */
+	put_unaligned_le32(op, req + 16);
+	put_unaligned_le32(count, req + 20);
+	for (i = 0; i < count; i++) {
+		put_unaligned_le32(lens[i], req + off);
+		memcpy(req + off + 4, data[i], lens[i]);
+		off += 4 + round_up(lens[i], 4);
+	}
+	put_unaligned_le32(off, req + 4);
+	return off;
+}
+
+/* Two words come back; returns the second one. */
+static int rpc_two_words(struct kunit *test, const u8 *reply, int len, u32 op, int result)
+{
+	KUNIT_EXPECT_EQ(test, len, 40);
+	KUNIT_EXPECT_EQ(test, get_unaligned_le32(reply + 4), 40);
+	KUNIT_EXPECT_EQ(test, get_unaligned_le32(reply + 12), 1);
+	KUNIT_EXPECT_EQ(test, get_unaligned_le32(reply + 16), 0xffff0000 | op);
+	KUNIT_EXPECT_EQ(test, get_unaligned_le32(reply + 20), 2);
+	KUNIT_EXPECT_EQ(test, get_unaligned_le32(reply + 24), 4);
+	KUNIT_EXPECT_EQ(test, (int)get_unaligned_le32(reply + 28), result);
+	KUNIT_EXPECT_EQ(test, get_unaligned_le32(reply + 32), 4);
+	return get_unaligned_le32(reply + 36);
+}
+
+static void rpc_sim_detect(struct kunit *test)
+{
+	static const int want[2][7] = { { 0, 10, 0, 0, 0, 0, 1 }, { 1, 10, 0, 0, 0, 0, 2 } };
+	const char *names[2] = { "MD1_SIM1_HOT_PLUG_EINT", "MD1_SIM2_HOT_PLUG_EINT" };
+	u8 req[256], reply[256];
+	const void *data[3];
+	u32 lens[3] = { 23, 4, 4 };
+	__le32 type, zero = 0;
+	int sim, i, len;
+
+	for (sim = 0; sim < 2; sim++) {
+		for (i = 0; i < 8; i++) {
+			type = cpu_to_le32(i);
+			data[0] = names[sim];
+			data[1] = &zero;
+			data[2] = &type;
+			len = mtk_ccci_rpc_answer(req, rpc_request(req, 0x4005, 3, data, lens),
+						  reply, sizeof(reply));
+			if (i < 7)
+				KUNIT_EXPECT_EQ(test, rpc_two_words(test, reply, len, 0x4005, 0),
+						want[sim][i]);
+			else
+				rpc_two_words(test, reply, len, 0x4005, -12);
+		}
+	}
+	data[0] = "MD1_SIM3_HOT_PLUG_EINT";
+	type = 0;
+	len = mtk_ccci_rpc_answer(req, rpc_request(req, 0x4005, 3, data, lens),
+				  reply, sizeof(reply));
+	rpc_two_words(test, reply, len, 0x4005, -11);
+}
+
+static void rpc_numbers(struct kunit *test)
+{
+	static const struct { u32 op; const char *name; int value; } want[] = {
+		{ 0x4001, "TDD", -5 },
+		{ 0x4002, "GPIO_FDD_Band_Support_Detection_1", 37 },
+		{ 0x4002, "GPIO_FDD_Band_Support_Detection_4", 12 },
+		{ 0x4002, "GPIO_FDD_Band_Support_Detection_5", -5 },
+		{ 0x4002, "GPIO_SIM1_SCLK", 172 },
+		{ 0x4002, "GPIO_SIM2_HOT_PLUG", 46 },
+		{ 0x4002, "GPIO_SIM", -5 },
+		{ 0x4003, "ADC_RFTMP", 2 },
+	};
+	u8 req[256], reply[256];
+	const void *data[2];
+	u32 lens[2];
+	__le32 zero = 0;
+	int i, len;
+
+	for (i = 0; i < ARRAY_SIZE(want); i++) {
+		data[0] = want[i].name;
+		lens[0] = strlen(want[i].name);		/* no end marker */
+		data[1] = &zero;
+		lens[1] = 4;
+		len = mtk_ccci_rpc_answer(req, rpc_request(req, want[i].op, 2, data, lens),
+					  reply, sizeof(reply));
+		KUNIT_EXPECT_EQ_MSG(test, rpc_two_words(test, reply, len, want[i].op,
+							want[i].value), want[i].value,
+				    "%s", want[i].name);
+	}
+}
+
+static void rpc_unknown(struct kunit *test)
+{
+	u8 req[256], reply[256];
+
+	KUNIT_EXPECT_EQ(test, mtk_ccci_rpc_answer(req, rpc_request(req, 0x4777, 0, NULL, NULL),
+						  reply, sizeof(reply)), 32);
+	KUNIT_EXPECT_EQ(test, get_unaligned_le32(reply + 16), 0xffff4777);
+	KUNIT_EXPECT_EQ(test, get_unaligned_le32(reply + 20), 1);
+	KUNIT_EXPECT_EQ(test, get_unaligned_le32(reply + 28), 0xffffffff);
+	/* too few pieces for a known one */
+	rpc_two_words(test, reply,
+		      mtk_ccci_rpc_answer(req, rpc_request(req, 0x4005, 0, NULL, NULL),
+					  reply, sizeof(reply)), 0x4005, -2);
+}
+
+static void rpc_malformed(struct kunit *test)
+{
+	static const struct { u32 off, value; } wrong[] = {
+		{ 20, 7 }, { 20, 3 }, { 20, 0xffffffff },	/* count of pieces */
+		{ 24, 100 }, { 24, 0xffffffff }, { 24, 0xfffffffd },	/* length of one */
+		{ 12, 3 },					/* buffer number */
+	};
+	const void *data[2] = { "GPIO_SIM1_SCLK", "abcd" };
+	const u32 lens[2] = { 14, 4 };
+	u8 req[256], reply[256];
+	size_t len;
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(wrong); i++) {
+		len = rpc_request(req, 0x4002, 2, data, lens);
+		put_unaligned_le32(wrong[i].value, req + wrong[i].off);
+		KUNIT_EXPECT_EQ_MSG(test, mtk_ccci_rpc_answer(req, len, reply, sizeof(reply)),
+				    -EBADMSG, "offset %u value 0x%x", wrong[i].off,
+				    wrong[i].value);
+	}
+	for (i = 0; i < 24; i++)
+		KUNIT_EXPECT_EQ(test, mtk_ccci_rpc_answer(req, i, reply, sizeof(reply)),
+				-EBADMSG);
+	len = rpc_request(req, 0x4002, 2, data, lens);
+	KUNIT_EXPECT_EQ(test, mtk_ccci_rpc_answer(req, len, reply, 39), -ENOSPC);
+}
+
 static struct kunit_case mtk_ccci_cases[] = {
 	KUNIT_CASE(tags_v2),
 	KUNIT_CASE(tags_v1),
@@ -657,6 +797,10 @@ static struct kunit_case mtk_ccci_cases[] = {
 	KUNIT_CASE(hs_answer_refuses),
 	KUNIT_CASE(hs_query),
 	KUNIT_CASE(hs2_known),
+	KUNIT_CASE(rpc_sim_detect),
+	KUNIT_CASE(rpc_numbers),
+	KUNIT_CASE(rpc_unknown),
+	KUNIT_CASE(rpc_malformed),
 	{}
 };
 

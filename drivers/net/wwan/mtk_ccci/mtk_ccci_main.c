@@ -15,6 +15,7 @@
 
 #include "mtk_ccci.h"
 #include "mtk_ccci_hs.h"
+#include "mtk_ccci_rpc.h"
 
 static unsigned int last_step = STEP_ANSWER;
 module_param(last_step, uint, 0600);
@@ -113,12 +114,31 @@ static void trace_message(struct mtk_ccci *cc, const struct mtk_ccci_hdr *hdr, s
 		trace->kind = get_unaligned_le32(hdr + 1);
 }
 
+/* The modem names what it asks for: no more than board wiring. */
+static void answer_rpc(struct mtk_ccci *cc, const void *msg, size_t len)
+{
+	u8 reply[128];
+	int ret;
+
+	ret = mtk_ccci_rpc_answer(msg, len, reply, sizeof(reply));
+	if (ret > 0)
+		ret = mtk_ccci_send(cc, CH_RPC_TX, reply, ret);
+	if (ret < 0)
+		dev_err_ratelimited(cc->dev, "cannot answer a question of the modem: %d\n", ret);
+}
+
 /* A message from a ring, in the order of arrival. The length is at least that
  * of a header.
  */
 void mtk_ccci_receive(struct mtk_ccci *cc, const void *msg, size_t len)
 {
+	const struct mtk_ccci_hdr *hdr = msg;
+
 	trace_message(cc, msg, len);
+	if (le16_to_cpu(hdr->channel) == CH_RPC_RX) {
+		answer_rpc(cc, msg, len);
+		return;
+	}
 	if (!mtk_ccci_is_hs2(msg, len))
 		return;
 	guard(spinlock_irqsave)(&cc->irq_lock);

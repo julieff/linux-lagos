@@ -173,8 +173,9 @@ static int step_domain(struct mtk_ccci *cc)
 	secure_call(cc, SMC_FLIGHT_MODE, 0);
 	__set_bit(ON_RADIO, &cc->on);
 	ret = pm_runtime_resume_and_get(&cc->core_pdev->dev);
-	/* As the bootloader leaves the domain, the first time that it is switched
-	 * on the modem's registers read as zero. The second time is fine.
+	/* The bootloader leaves the domain off, but its reset released. Switched
+	 * on like that the modem is never reset, and its registers read as zero.
+	 * Switching the domain off sets the reset.
 	 */
 	if (!ret && !cc->domain_cycled) {
 		pm_runtime_put_sync_suspend(&cc->core_pdev->dev);

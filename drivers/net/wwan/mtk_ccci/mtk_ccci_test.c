@@ -7,6 +7,7 @@
 #include <linux/unaligned.h>
 
 #include "mtk_ccci_layout.h"
+#include "mtk_ccci_ring.h"
 #include "mtk_ccci_tags.h"
 
 #define TAGS_SIZE	SZ_64K
@@ -301,6 +302,200 @@ static void hs1_bad(struct kunit *test)
 	KUNIT_EXPECT_EQ(test, mtk_ccci_check_hs1(msg, MTK_CCCI_HS1_LEN), -EBADMSG);
 }
 
+#define RING_RX		256
+#define RING_TX		128
+
+/* One small ring. The words from byte 8 on: read and write position and length
+ * of each direction. The data that the modem sends starts at byte 32.
+ */
+static struct mtk_ccci_ring *small_ring(struct kunit *test)
+{
+	struct mtk_ccci_ring *ring = kunit_kzalloc(test, sizeof(*ring), GFP_KERNEL);
+
+	KUNIT_ASSERT_NOT_NULL(test, ring);
+	ring->rx_len = RING_RX;
+	ring->tx_len = RING_TX;
+	/* A guard behind the ring */
+	ring->base = kunit_kzalloc(test, 40 + RING_RX + RING_TX + 64, GFP_KERNEL);
+	KUNIT_ASSERT_NOT_NULL(test, ring->base);
+	memset(ring->base + 32 + RING_RX + RING_TX, 0xa5, 72);
+	return ring;
+}
+
+static void ring_pos(struct mtk_ccci_ring *ring, u32 rx_read, u32 rx_write,
+		     u32 tx_read, u32 tx_write)
+{
+	put_unaligned_le32(rx_read, ring->base + 8);
+	put_unaligned_le32(rx_write, ring->base + 12);
+	put_unaligned_le32(tx_read, ring->base + 20);
+	put_unaligned_le32(tx_write, ring->base + 24);
+}
+
+/* Put a packet where the modem would, and return the position behind it. */
+static u32 modem_sends(struct mtk_ccci_ring *ring, u32 pos, const u8 *msg, u32 len)
+{
+	u8 packet[RING_RX] = {};
+	u32 i, padded = round_up(len, 8);
+
+	put_unaligned_le32(0xAABBAABB, packet);
+	put_unaligned_le32(len, packet + 4);
+	memcpy(packet + 8, msg, len);
+	put_unaligned_le32(0xCCDDEEFF, packet + 8 + padded);
+	put_unaligned_le32(0xCCDDEEFF, packet + 12 + padded);
+	for (i = 0; i < padded + 16; i++)
+		ring->base[32 + (pos + i) % RING_RX] = packet[i];
+	return (pos + padded + 16) % RING_RX;
+}
+
+static void fill(u8 *msg, size_t len, u8 seed)
+{
+	while (len--)
+		msg[len] = seed + len;
+}
+
+static void ring_read_two(struct kunit *test)
+{
+	struct mtk_ccci_ring *ring = small_ring(test);
+	u8 a[17], b[16], buf[64];
+	u32 pos;
+
+	fill(a, sizeof(a), 1);
+	fill(b, sizeof(b), 100);
+	KUNIT_EXPECT_EQ(test, mtk_ccci_ring_read(ring, buf, sizeof(buf)), -ENODATA);
+
+	pos = modem_sends(ring, 0, a, sizeof(a));
+	pos = modem_sends(ring, pos, b, sizeof(b));
+	ring_pos(ring, 0, pos, 0, 0);
+	KUNIT_EXPECT_EQ(test, mtk_ccci_ring_read(ring, buf, sizeof(buf)), 17);
+	KUNIT_EXPECT_MEMEQ(test, buf, a, 17);
+	KUNIT_EXPECT_EQ(test, get_unaligned_le32(ring->base + 8), 40);
+	KUNIT_EXPECT_EQ(test, mtk_ccci_ring_read(ring, buf, sizeof(buf)), 16);
+	KUNIT_EXPECT_MEMEQ(test, buf, b, 16);
+	KUNIT_EXPECT_EQ(test, mtk_ccci_ring_read(ring, buf, sizeof(buf)), -ENODATA);
+}
+
+/* The end of the ring in the first marker, in the message, in the last marker */
+static void ring_read_wraps(struct kunit *test)
+{
+	struct mtk_ccci_ring *ring = small_ring(test);
+	u8 msg[60], buf[64];
+	u32 start, end;
+
+	fill(msg, sizeof(msg), 7);
+	for (start = 0; start < RING_RX; start += 8) {
+		end = modem_sends(ring, start, msg, sizeof(msg));
+		ring_pos(ring, start, end, 0, 0);
+		memset(buf, 0, sizeof(buf));
+		KUNIT_EXPECT_EQ_MSG(test, mtk_ccci_ring_read(ring, buf, sizeof(buf)), 60,
+				    "start %u", start);
+		KUNIT_EXPECT_MEMEQ(test, buf, msg, 60);
+		KUNIT_EXPECT_EQ(test, get_unaligned_le32(ring->base + 8), end);
+	}
+}
+
+static void ring_read_damaged(struct kunit *test)
+{
+	struct mtk_ccci_ring *ring = small_ring(test);
+	static const struct { u32 off, value; } wrong[] = {
+		{ 8, RING_RX }, { 8, 0xfffffff8 }, { 8, 4 },		/* read position */
+		{ 12, RING_RX }, { 12, 0xffffffff }, { 12, 44 }, { 12, 24 }, /* write */
+		{ 32, 0 },						/* first marker */
+		{ 36, 0 }, { 36, 15 }, { 36, 33 }, { 36, 0xfffffff0 }, { 36, 0xffffffff },
+		{ 72, 0 }, { 76, 0 },					/* last marker */
+	};
+	u8 msg[32], buf[64];
+	int i;
+
+	fill(msg, sizeof(msg), 3);
+	for (i = 0; i < ARRAY_SIZE(wrong); i++) {
+		ring_pos(ring, 0, modem_sends(ring, 0, msg, sizeof(msg)), 0, 0);
+		put_unaligned_le32(wrong[i].value, ring->base + wrong[i].off);
+		KUNIT_EXPECT_EQ_MSG(test, mtk_ccci_ring_read(ring, buf, sizeof(buf)), -EBADMSG,
+				    "offset %u value 0x%x", wrong[i].off, wrong[i].value);
+	}
+	/* What the ring says about its length does not matter. */
+	ring_pos(ring, 0, modem_sends(ring, 0, msg, sizeof(msg)), 0, 0);
+	put_unaligned_le32(0xffffffff, ring->base + 16);
+	KUNIT_EXPECT_EQ(test, mtk_ccci_ring_read(ring, buf, 31), -EMSGSIZE);
+	KUNIT_EXPECT_EQ(test, mtk_ccci_ring_read(ring, buf, sizeof(buf)), 32);
+}
+
+static void ring_write_format(struct kunit *test)
+{
+	struct mtk_ccci_ring *ring = small_ring(test);
+	u8 *tx = ring->base + 32 + RING_RX;
+	u8 msg[17];
+
+	fill(msg, sizeof(msg), 9);
+	KUNIT_ASSERT_EQ(test, mtk_ccci_ring_write(ring, msg, sizeof(msg)), 0);
+	KUNIT_EXPECT_EQ(test, get_unaligned_le32(tx), 0xAABBAABB);
+	KUNIT_EXPECT_EQ(test, get_unaligned_le32(tx + 4), 17);
+	KUNIT_EXPECT_MEMEQ(test, tx + 8, msg, 17);
+	KUNIT_EXPECT_EQ(test, get_unaligned_le32(tx + 32), 0xCCDDEEFF);
+	KUNIT_EXPECT_EQ(test, get_unaligned_le32(tx + 36), 0xCCDDEEFF);
+	KUNIT_EXPECT_EQ(test, get_unaligned_le32(ring->base + 24), 40);
+	KUNIT_EXPECT_NULL(test, memchr_inv(ring->base + 32, 0, RING_RX));
+}
+
+static void ring_write_wraps(struct kunit *test)
+{
+	struct mtk_ccci_ring *ring = small_ring(test);
+	u8 *tx = ring->base + 32 + RING_RX;
+	u8 msg[16];
+
+	fill(msg, sizeof(msg), 50);
+	ring_pos(ring, 0, 0, 112, 112);
+	KUNIT_ASSERT_EQ(test, mtk_ccci_ring_write(ring, msg, sizeof(msg)), 0);
+	KUNIT_EXPECT_MEMEQ(test, tx + 120, msg, 8);
+	KUNIT_EXPECT_MEMEQ(test, tx, msg + 8, 8);
+	KUNIT_EXPECT_EQ(test, get_unaligned_le32(tx + 8), 0xCCDDEEFF);
+	KUNIT_EXPECT_EQ(test, get_unaligned_le32(ring->base + 24), 16);
+	KUNIT_EXPECT_NULL(test, memchr_inv(tx + RING_TX, 0xa5, 72));
+}
+
+static void ring_write_full(struct kunit *test)
+{
+	struct mtk_ccci_ring *ring = small_ring(test);
+	u8 msg[RING_TX] = {};
+	int i;
+
+	for (i = 0; i < 3; i++)
+		KUNIT_ASSERT_EQ(test, mtk_ccci_ring_write(ring, msg, 16), 0);
+	/* 32 bytes are left, but a full ring would look empty. */
+	KUNIT_EXPECT_EQ(test, mtk_ccci_ring_write(ring, msg, 16), -EAGAIN);
+	KUNIT_EXPECT_EQ(test, get_unaligned_le32(ring->base + 24), 96);
+	/* The modem has read one. */
+	ring_pos(ring, 0, 0, 32, 96);
+	KUNIT_EXPECT_EQ(test, mtk_ccci_ring_write(ring, msg, 16), 0);
+	KUNIT_EXPECT_EQ(test, get_unaligned_le32(ring->base + 24), 0);
+
+	KUNIT_EXPECT_EQ(test, mtk_ccci_ring_write(ring, msg, RING_TX), -EMSGSIZE);
+	KUNIT_EXPECT_EQ(test, mtk_ccci_ring_write(ring, msg, 15), -EINVAL);
+	ring_pos(ring, 0, 0, RING_TX, 0);
+	KUNIT_EXPECT_EQ(test, mtk_ccci_ring_write(ring, msg, 16), -EBADMSG);
+	ring_pos(ring, 0, 0, 0, 0xfffffff8);
+	KUNIT_EXPECT_EQ(test, mtk_ccci_ring_write(ring, msg, 16), -EBADMSG);
+	KUNIT_EXPECT_NULL(test, memchr_inv(ring->base + 32 + RING_RX + RING_TX, 0xa5, 72));
+}
+
+/* As the driver uses them: the first ring of the real layout */
+static void ring_write_long(struct kunit *test)
+{
+	u8 *r = ring_region(test, MTK_CCCI_NC_RINGS_SIZE);
+	struct mtk_ccci_ring ring = { .base = r, .rx_len = 80 * SZ_1K, .tx_len = 128 * SZ_1K };
+	u8 *msg = kunit_kzalloc(test, 3456, GFP_KERNEL);
+	u32 offs[MTK_CCCI_QUEUES];
+
+	KUNIT_ASSERT_NOT_NULL(test, msg);
+	fill(msg, 3456, 0);
+	KUNIT_ASSERT_EQ(test, mtk_ccci_rings_init(r, MTK_CCCI_NC_RINGS_SIZE,
+						  mtk_ccci_rings, offs), 0);
+	KUNIT_ASSERT_EQ(test, mtk_ccci_ring_write(&ring, msg, 3456), 0);
+	KUNIT_EXPECT_MEMEQ(test, r + 32 + 81920 + 8, msg, 3456);
+	KUNIT_EXPECT_EQ(test, get_unaligned_le32(r + 24), 3472);
+	KUNIT_EXPECT_EQ(test, get_unaligned_le32(r + 213024), 0xFF0000FF);
+}
+
 static struct kunit_case mtk_ccci_cases[] = {
 	KUNIT_CASE(tags_v2),
 	KUNIT_CASE(tags_v1),
@@ -320,6 +515,13 @@ static struct kunit_case mtk_ccci_cases[] = {
 	KUNIT_CASE(rings_clears_old_data),
 	KUNIT_CASE(hs1_ok),
 	KUNIT_CASE(hs1_bad),
+	KUNIT_CASE(ring_read_two),
+	KUNIT_CASE(ring_read_wraps),
+	KUNIT_CASE(ring_read_damaged),
+	KUNIT_CASE(ring_write_format),
+	KUNIT_CASE(ring_write_wraps),
+	KUNIT_CASE(ring_write_full),
+	KUNIT_CASE(ring_write_long),
 	{}
 };
 

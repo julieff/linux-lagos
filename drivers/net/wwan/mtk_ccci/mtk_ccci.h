@@ -141,7 +141,6 @@ struct mtk_ccci {
 	struct work_struct crash_work;
 	struct notifier_block domain_nb;
 	bool domain_on;			/* as the power domain itself reports */
-	bool domain_cycled;
 	struct notifier_block reboot_nb;
 	bool going_down;		/* no more starts */
 

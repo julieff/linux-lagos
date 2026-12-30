@@ -3,16 +3,19 @@
 
 #include <linux/debugfs.h>
 #include <linux/delay.h>
+#include <linux/interrupt.h>
 #include <linux/io.h>
 #include <linux/jiffies.h>
 #include <linux/ktime.h>
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
+#include <linux/pm_wakeup.h>
 #include <linux/random.h>
 #include <linux/reboot.h>
 #include <linux/seq_file.h>
 #include <linux/sizes.h>
+#include <linux/suspend.h>
 #include <linux/unaligned.h>
 
 #include "mtk_ccci.h"
@@ -547,6 +550,9 @@ static int mtk_ccci_probe(struct platform_device *pdev)
 	ret = devm_register_reboot_notifier(cc->dev, &cc->reboot_nb);
 	if (ret)
 		return ret;
+	ret = devm_device_init_wakeup(cc->dev);
+	if (ret)
+		return ret;
 	ret = mtk_ccci_files_init(cc);
 	if (ret)
 		return dev_err_probe(cc->dev, ret, "cannot make the file device\n");
@@ -570,14 +576,65 @@ static void mtk_ccci_remove(struct platform_device *pdev)
 	cancel_work_sync(&cc->crash_work);
 }
 
-/* Nothing keeps the modem's clocks and messages going during sleep yet. */
+/* How long the phone stays awake for a message, so that a program can take it.
+ * The modem waits for some answers, and crashes if they do not come.
+ */
+#define AWAKE_MS		500
+
+/* The modem wants something. Ends a sleep, also one that has only begun. */
+void mtk_ccci_wake(struct mtk_ccci *cc)
+{
+	pm_wakeup_dev_event(cc->dev, AWAKE_MS, true);
+}
+
+static void set_wakes(struct mtk_ccci *cc, bool on)
+{
+	const int irqs[] = {
+		cc->ccif_irq[0], cc->ccif_irq[1], cc->wdt_irq, mtk_ccci_net_irq(cc),
+	};
+	int i;
+
+	if (cc->wakes == on)
+		return;
+	for (i = 0; i < ARRAY_SIZE(irqs); i++)
+		irq_set_irq_wake(irqs[i], on);
+	cc->wakes = on;
+}
+
+/*
+ * In suspend-to-idle all clocks stay on, and the modem goes on by itself. In
+ * deeper states, and while it starts or crashes, it needs the host.
+ */
 static int mtk_ccci_suspend(struct device *dev)
 {
 	struct mtk_ccci *cc = dev_get_drvdata(dev);
+	int ret = 0;
 
-	return cc->on ? -EBUSY : 0;
+	if (!mutex_trylock(&cc->lock))
+		return -EBUSY;
+	if (cc->on) {
+		if (get_state(cc) != MTK_CCCI_READY ||
+		    pm_suspend_target_state != PM_SUSPEND_TO_IDLE)
+			ret = -EBUSY;
+		else
+			set_wakes(cc, device_may_wakeup(dev));
+	}
+	mutex_unlock(&cc->lock);
+	return ret;
 }
-static DEFINE_SIMPLE_DEV_PM_OPS(mtk_ccci_pm_ops, mtk_ccci_suspend, NULL);
+
+static int mtk_ccci_resume(struct device *dev)
+{
+	struct mtk_ccci *cc = dev_get_drvdata(dev);
+
+	guard(mutex)(&cc->lock);
+	set_wakes(cc, false);
+	if (cc->on)
+		mtk_ccci_ccif_resume(cc);
+	return 0;
+}
+
+static DEFINE_SIMPLE_DEV_PM_OPS(mtk_ccci_pm_ops, mtk_ccci_suspend, mtk_ccci_resume);
 
 static const struct of_device_id mtk_ccci_of_match[] = {
 	{ .compatible = "mediatek,mt6768-ccci" },

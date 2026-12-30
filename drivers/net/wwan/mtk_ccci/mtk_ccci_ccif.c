@@ -13,6 +13,8 @@
 
 #include "mtk_ccci.h"
 
+#define CCIF_CON		0x00
+#define CCIF_CON_ARB		BIT(0)		/* channels in any order */
 #define CCIF_BUSY		0x04
 #define CCIF_TCHNUM		0x0c
 #define CCIF_RCHNUM		0x10
@@ -75,6 +77,7 @@ static irqreturn_t ccif_irq(int irq, void *data)
 	if (!channels)
 		return IRQ_NONE;
 	writel(channels, cc->ap + CCIF_ACK);
+	mtk_ccci_wake(cc);
 
 	for_each_set_bit(ch, &channels, MTK_CCCI_CHANNELS)
 		cc->irqs[ch]++;
@@ -260,6 +263,13 @@ void mtk_ccci_ccif_stop(struct mtk_ccci *cc)
 	disable_irq(cc->ccif_irq[1]);
 	cancel_work_sync(&cc->rx_work);
 	reset_control_reset(cc->mailbox_reset);
+}
+
+/* After a sleep; the mode is set again as in MediaTek's driver. */
+void mtk_ccci_ccif_resume(struct mtk_ccci *cc)
+{
+	writel(CCIF_CON_ARB, cc->ap + CCIF_CON);
+	mtk_ccci_kick(cc);
 }
 
 u32 mtk_ccci_ccif_pending(struct mtk_ccci *cc)

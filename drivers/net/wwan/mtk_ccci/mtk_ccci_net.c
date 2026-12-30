@@ -342,6 +342,7 @@ static irqreturn_t data_irq(int irq, void *data)
 		writel(tx, net->pd + PD_TX_MASK_SET);
 	}
 	if (rx_ack) {
+		mtk_ccci_wake(net->cc);
 		writel(rx_ack, net->pd + PD_RX_IRQ);
 		writel(readl(net->pd + PD_BUSY), net->pd + PD_BUSY);
 	}
@@ -668,6 +669,11 @@ void mtk_ccci_net_show(struct mtk_ccci *cc, struct seq_file *s)
 	seq_printf(s, "data received: %u\n", net->received);
 	seq_printf(s, "data dropped: %u\n", net->dropped);
 	seq_printf(s, "data errors: %u\n", net->errors);
+}
+
+int mtk_ccci_net_irq(struct mtk_ccci *cc)
+{
+	return cc->net->irq;
 }
 
 static void remove_napi(void *data)

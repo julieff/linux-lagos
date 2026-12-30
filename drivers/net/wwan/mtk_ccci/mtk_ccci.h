@@ -108,6 +108,7 @@ struct mtk_ccci {
 	struct platform_device *core_pdev;	/* carries the power domain */
 	int ccif_irq[2];
 	int wdt_irq;
+	bool wakes;			/* its interrupts may end a sleep */
 
 	struct mutex lock;		/* one start or stop at a time */
 	enum mtk_ccci_step step;	/* the last one begun */
@@ -164,12 +165,14 @@ int mtk_ccci_ccif_init(struct mtk_ccci *cc);
 int mtk_ccci_ccif_start(struct mtk_ccci *cc);
 void mtk_ccci_ccif_stop(struct mtk_ccci *cc);
 u32 mtk_ccci_ccif_pending(struct mtk_ccci *cc);
+void mtk_ccci_ccif_resume(struct mtk_ccci *cc);
 void mtk_ccci_ccif_send_query(struct mtk_ccci *cc, const void *msg, size_t len);
 int mtk_ccci_ccif_crash(struct mtk_ccci *cc, bool damage);
 int mtk_ccci_send(struct mtk_ccci *cc, u16 channel, void *msg, size_t len);
 
 int mtk_ccci_start(struct mtk_ccci *cc);
 void mtk_ccci_stop(struct mtk_ccci *cc);
+void mtk_ccci_wake(struct mtk_ccci *cc);
 void mtk_ccci_kick(struct mtk_ccci *cc);
 
 int mtk_ccci_files_init(struct mtk_ccci *cc);
@@ -184,6 +187,7 @@ void mtk_ccci_at_receive(struct mtk_ccci *cc, const void *msg, size_t len);
 int mtk_ccci_net_init(struct mtk_ccci *cc);
 void mtk_ccci_net_start(struct mtk_ccci *cc);
 void mtk_ccci_net_stop(struct mtk_ccci *cc);
+int mtk_ccci_net_irq(struct mtk_ccci *cc);
 void mtk_ccci_net_show(struct mtk_ccci *cc, struct seq_file *s);
 int mtk_ccci_dma_on(struct mtk_ccci *cc);
 void mtk_ccci_dma_off(struct mtk_ccci *cc);

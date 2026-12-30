@@ -359,6 +359,7 @@ static irqreturn_t wdt_irq(int irq, void *data)
 
 	guard(spinlock)(&cc->irq_lock);
 	cc->wdt_count++;
+	mtk_ccci_wake(cc);
 	if (cc->state == MTK_CCCI_STARTING)
 		complete(&cc->started);
 	if (cc->state == MTK_CCCI_STARTING || cc->state == MTK_CCCI_HANDSHAKE1 ||
@@ -420,7 +421,7 @@ static int attach_core(struct mtk_ccci *cc)
 	}
 	/*
 	 * A resume switches the domains of all devices on, used or not. Keep the
-	 * PM core away: mtk_ccci_suspend() refuses to sleep while this one is on.
+	 * PM core away: the modem stays on or off during a sleep, as it was.
 	 */
 	dev_pm_syscore_device(&cc->core_pdev->dev, true);
 	cc->domain_nb.notifier_call = domain_event;

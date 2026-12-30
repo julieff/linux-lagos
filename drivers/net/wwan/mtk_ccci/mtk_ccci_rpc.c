@@ -42,23 +42,21 @@ struct piece {
 	u32 len;
 };
 
-/* How the Moto G06 is wired, from the device tree of its Android. */
-static const struct { const char *name; int number; } gpios[] = {
-	{ "GPIO_FDD_Band_Support_Detection_1", 37 },
-	{ "GPIO_FDD_Band_Support_Detection_2", 38 },
-	{ "GPIO_FDD_Band_Support_Detection_3", 40 },
-	{ "GPIO_FDD_Band_Support_Detection_4", 12 },
-	{ "GPIO_SIM1_HOT_PLUG", 47 },
-	{ "GPIO_SIM1_SCLK", 172 },
-	{ "GPIO_SIM1_SRST", 173 },
-	{ "GPIO_SIM1_SIO", 174 },
-	{ "GPIO_SIM2_HOT_PLUG", 46 },
-	{ "GPIO_SIM2_SIO", 155 },
-	{ "GPIO_SIM2_SRST", 156 },
-	{ "GPIO_SIM2_SCLK", 157 },
+/* The modem's names of its pins, in the order of struct mtk_ccci_board */
+static const char * const pin_names[MTK_CCCI_PINS] = {
+	"GPIO_FDD_Band_Support_Detection_1",
+	"GPIO_FDD_Band_Support_Detection_2",
+	"GPIO_FDD_Band_Support_Detection_3",
+	"GPIO_FDD_Band_Support_Detection_4",
+	"GPIO_SIM1_HOT_PLUG",
+	"GPIO_SIM1_SCLK",
+	"GPIO_SIM1_SRST",
+	"GPIO_SIM1_SIO",
+	"GPIO_SIM2_HOT_PLUG",
+	"GPIO_SIM2_SCLK",
+	"GPIO_SIM2_SRST",
+	"GPIO_SIM2_SIO",
 };
-
-#define ADC_CHANNEL		2
 
 /* A property of the board: a number and a string of 64. This is for "none". */
 #define PROPERTY_LEN		68
@@ -80,13 +78,13 @@ static bool is_name(const struct piece *piece, const char *name)
 	return len == strlen(name) && !memcmp(piece->data, name, len);
 }
 
-static int gpio_number(const struct piece *name)
+static int gpio_number(const struct mtk_ccci_board *board, const struct piece *name)
 {
 	int i;
 
-	for (i = 0; i < ARRAY_SIZE(gpios); i++)
-		if (is_name(name, gpios[i].name))
-			return gpios[i].number;
+	for (i = 0; i < MTK_CCCI_PINS; i++)
+		if (is_name(name, pin_names[i]))
+			return board->pins[i] < 0 ? RPC_FAILED : board->pins[i];
 	return RPC_FAILED;
 }
 
@@ -109,7 +107,8 @@ static int irq_attr(const struct piece *name, u32 attr, int *value)
  * Returns how many pieces the reply has: mostly words, @last is the length of
  * the last one. An error is there twice.
  */
-static int answer(u32 op, const struct piece *in, int count, int *out, u32 *last)
+static int answer(const struct mtk_ccci_board *board, u32 op, const struct piece *in, int count,
+		  int *out, u32 *last)
 {
 	switch (op) {
 	case RPC_TDD_IRQ_NUMBER:
@@ -118,9 +117,9 @@ static int answer(u32 op, const struct piece *in, int count, int *out, u32 *last
 		if (count < 2)
 			out[0] = RPC_BAD_PARAM;
 		else if (op == RPC_GPIO_NUMBER)
-			out[0] = gpio_number(&in[0]);
+			out[0] = gpio_number(board, &in[0]);
 		else
-			out[0] = op == RPC_ADC_NUMBER ? ADC_CHANNEL : RPC_FAILED;
+			out[0] = op == RPC_ADC_NUMBER && board->adc >= 0 ? board->adc : RPC_FAILED;
 		out[1] = out[0];
 		return 2;
 	case RPC_IRQ_ATTR:
@@ -158,7 +157,8 @@ static int answer(u32 op, const struct piece *in, int count, int *out, u32 *last
  * channel. Returns the length, -EBADMSG for a request that makes no sense, or
  * -ENOSPC if the reply does not fit.
  */
-int mtk_ccci_rpc_answer(const void *req, size_t len, void *reply, size_t size)
+int mtk_ccci_rpc_answer(const struct mtk_ccci_board *board, const void *req, size_t len,
+			void *reply, size_t size)
 {
 	const struct mtk_ccci_hdr *hdr = req;
 	struct piece in[RPC_PIECES_MAX];
@@ -186,7 +186,7 @@ int mtk_ccci_rpc_answer(const void *req, size_t len, void *reply, size_t size)
 		off = min(len, off + 4 + ALIGN(in[i].len, 4));
 	}
 
-	pieces = answer(op, in, count, out, &last);
+	pieces = answer(board, op, in, count, out, &last);
 	len = RPC_PIECES + 8 * (pieces - 1) + 4 + ALIGN(last, 4);
 	if (size < len)
 		return -ENOSPC;

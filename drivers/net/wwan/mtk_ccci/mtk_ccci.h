@@ -17,6 +17,7 @@
 #include "mtk_ccci_layout.h"
 #include "mtk_ccci_ring.h"
 #include "mtk_ccci_tags.h"
+#include "mtk_ccci_rpc.h"
 
 struct dentry;
 struct device;
@@ -88,6 +89,7 @@ struct mtk_ccci {
 	struct dentry *debugfs;
 	struct mtk_ccci_area area[MTK_CCCI_AREAS];
 	struct mtk_ccci_tags tags;
+	struct mtk_ccci_board board;
 
 	void __iomem *ap;	/* mailbox, our side */
 	void __iomem *md;	/* mailbox, the modem's side */

@@ -20,7 +20,6 @@
 
 #include "mtk_ccci.h"
 #include "mtk_ccci_hs.h"
-#include "mtk_ccci_rpc.h"
 
 static unsigned int last_step = STEP_ANSWER;
 module_param(last_step, uint, 0600);
@@ -166,7 +165,7 @@ static void answer_rpc(struct mtk_ccci *cc, const void *msg, size_t len)
 	if (len > sizeof(struct mtk_ccci_hdr) + 12 &&
 	    get_unaligned_le32(msg + sizeof(struct mtk_ccci_hdr)) == MTK_CCCI_RPC_PROPERTY)
 		dev_dbg(cc->dev, "property %*pE\n", (int)min(len - 28, 64), msg + 28);
-	size = mtk_ccci_rpc_answer(msg, len, reply, sizeof(reply));
+	size = mtk_ccci_rpc_answer(&cc->board, msg, len, reply, sizeof(reply));
 	ret = size;
 	for (tries = 0; size > 0 && tries < 100; tries++) {
 		ret = mtk_ccci_send(cc, CH_RPC_TX, reply, size);
@@ -516,6 +515,30 @@ static int crash_set(void *data, u64 val)
 }
 DEFINE_DEBUGFS_ATTRIBUTE(crash_fops, NULL, crash_set, "%llu\n");
 
+/* The modem drives these pins, so they are only read here, never requested. */
+static void read_board(struct mtk_ccci *cc)
+{
+	static const char * const groups[] = { "fdd-band-gpios", "sim1-gpios", "sim2-gpios" };
+	struct device_node *np = cc->dev->of_node;
+	struct of_phandle_args args;
+	int i;
+
+	for (i = 0; i < MTK_CCCI_PINS; i++) {
+		cc->board.pins[i] = -1;
+		if (of_parse_phandle_with_args(np, groups[i / 4], "#gpio-cells", i % 4, &args))
+			continue;
+		if (args.args_count)
+			cc->board.pins[i] = args.args[0];
+		of_node_put(args.np);
+	}
+	cc->board.adc = -1;
+	if (!of_parse_phandle_with_args(np, "io-channels", "#io-channel-cells", 0, &args)) {
+		if (args.args_count)
+			cc->board.adc = args.args[0];
+		of_node_put(args.np);
+	}
+}
+
 static int mtk_ccci_probe(struct platform_device *pdev)
 {
 	struct mtk_ccci *cc;
@@ -532,6 +555,7 @@ static int mtk_ccci_probe(struct platform_device *pdev)
 	mutex_init(&cc->at_lock);
 	INIT_WORK(&cc->crash_work, crash_work);
 	platform_set_drvdata(pdev, cc);
+	read_board(cc);
 
 	ret = mtk_ccci_shm_init(cc);
 	if (ret)

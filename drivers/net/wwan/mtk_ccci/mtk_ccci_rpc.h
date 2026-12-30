@@ -10,6 +10,16 @@
 /* Asks for a property of Android, by name */
 #define MTK_CCCI_RPC_PROPERTY	0x400f
 
-int mtk_ccci_rpc_answer(const void *req, size_t len, void *reply, size_t size);
+/* Detection of four radio bands; detect, clock, reset and data of two SIMs */
+#define MTK_CCCI_PINS		12
+
+/* How the modem is wired on this board. Negative: not known. */
+struct mtk_ccci_board {
+	int pins[MTK_CCCI_PINS];
+	int adc;
+};
+
+int mtk_ccci_rpc_answer(const struct mtk_ccci_board *board, const void *req, size_t len,
+			void *reply, size_t size);
 
 #endif

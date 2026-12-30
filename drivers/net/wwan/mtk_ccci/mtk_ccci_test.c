@@ -689,6 +689,11 @@ static int rpc_two_words(struct kunit *test, const u8 *reply, int len, u32 op, i
 	return get_unaligned_le32(reply + 36);
 }
 
+static const struct mtk_ccci_board board = {
+	.pins = { 37, 38, 40, 12, 47, 172, 173, 174, 46, 157, 156, 155 },
+	.adc = 2,
+};
+
 static void rpc_sim_detect(struct kunit *test)
 {
 	static const int want[2][7] = { { 0, 10, 0, 0, 0, 0, 1 }, { 1, 10, 0, 0, 0, 0, 2 } };
@@ -705,7 +710,7 @@ static void rpc_sim_detect(struct kunit *test)
 			data[0] = names[sim];
 			data[1] = &zero;
 			data[2] = &type;
-			len = mtk_ccci_rpc_answer(req, rpc_request(req, 0x4005, 3, data, lens),
+			len = mtk_ccci_rpc_answer(&board, req, rpc_request(req, 0x4005, 3, data, lens),
 						  reply, sizeof(reply));
 			if (i < 7)
 				KUNIT_EXPECT_EQ(test, rpc_two_words(test, reply, len, 0x4005, 0),
@@ -716,7 +721,7 @@ static void rpc_sim_detect(struct kunit *test)
 	}
 	data[0] = "MD1_SIM3_HOT_PLUG_EINT";
 	type = 0;
-	len = mtk_ccci_rpc_answer(req, rpc_request(req, 0x4005, 3, data, lens),
+	len = mtk_ccci_rpc_answer(&board, req, rpc_request(req, 0x4005, 3, data, lens),
 				  reply, sizeof(reply));
 	rpc_two_words(test, reply, len, 0x4005, -11);
 }
@@ -729,7 +734,12 @@ static void rpc_numbers(struct kunit *test)
 		{ 0x4002, "GPIO_FDD_Band_Support_Detection_4", 12 },
 		{ 0x4002, "GPIO_FDD_Band_Support_Detection_5", -5 },
 		{ 0x4002, "GPIO_SIM1_SCLK", 172 },
+		{ 0x4002, "GPIO_SIM1_SRST", 173 },
+		{ 0x4002, "GPIO_SIM1_SIO", 174 },
 		{ 0x4002, "GPIO_SIM2_HOT_PLUG", 46 },
+		{ 0x4002, "GPIO_SIM2_SCLK", 157 },
+		{ 0x4002, "GPIO_SIM2_SRST", 156 },
+		{ 0x4002, "GPIO_SIM2_SIO", 155 },
 		{ 0x4002, "GPIO_SIM", -5 },
 		{ 0x4003, "ADC_RFTMP", 2 },
 	};
@@ -744,7 +754,7 @@ static void rpc_numbers(struct kunit *test)
 		lens[0] = strlen(want[i].name);		/* no end marker */
 		data[1] = &zero;
 		lens[1] = 4;
-		len = mtk_ccci_rpc_answer(req, rpc_request(req, want[i].op, 2, data, lens),
+		len = mtk_ccci_rpc_answer(&board, req, rpc_request(req, want[i].op, 2, data, lens),
 					  reply, sizeof(reply));
 		KUNIT_EXPECT_EQ_MSG(test, rpc_two_words(test, reply, len, want[i].op,
 							want[i].value), want[i].value,
@@ -752,18 +762,45 @@ static void rpc_numbers(struct kunit *test)
 	}
 }
 
+/* A device tree without the wiring: the modem gets a clear no. */
+static void rpc_no_wiring(struct kunit *test)
+{
+	static const char * const names[] = {
+		"GPIO_FDD_Band_Support_Detection_1", "GPIO_SIM1_HOT_PLUG", "GPIO_SIM2_SCLK",
+	};
+	struct mtk_ccci_board none;
+	u8 req[256], reply[256];
+	const void *data[2];
+	u32 lens[2] = { 0, 4 };
+	__le32 zero = 0;
+	int i, len;
+
+	memset(&none, 0xff, sizeof(none));
+	data[1] = &zero;
+	for (i = 0; i < ARRAY_SIZE(names); i++) {
+		data[0] = names[i];
+		lens[0] = strlen(names[i]);
+		len = mtk_ccci_rpc_answer(&none, req, rpc_request(req, 0x4002, 2, data, lens),
+					  reply, sizeof(reply));
+		KUNIT_EXPECT_EQ(test, rpc_two_words(test, reply, len, 0x4002, -5), -5);
+	}
+	len = mtk_ccci_rpc_answer(&none, req, rpc_request(req, 0x4003, 2, data, lens),
+				  reply, sizeof(reply));
+	KUNIT_EXPECT_EQ(test, rpc_two_words(test, reply, len, 0x4003, -5), -5);
+}
+
 static void rpc_unknown(struct kunit *test)
 {
 	u8 req[256], reply[256];
 
-	KUNIT_EXPECT_EQ(test, mtk_ccci_rpc_answer(req, rpc_request(req, 0x4777, 0, NULL, NULL),
+	KUNIT_EXPECT_EQ(test, mtk_ccci_rpc_answer(&board, req, rpc_request(req, 0x4777, 0, NULL, NULL),
 						  reply, sizeof(reply)), 32);
 	KUNIT_EXPECT_EQ(test, get_unaligned_le32(reply + 16), 0xffff4777);
 	KUNIT_EXPECT_EQ(test, get_unaligned_le32(reply + 20), 1);
 	KUNIT_EXPECT_EQ(test, get_unaligned_le32(reply + 28), 0xffffffff);
 	/* too few pieces for a known one */
 	rpc_two_words(test, reply,
-		      mtk_ccci_rpc_answer(req, rpc_request(req, 0x4005, 0, NULL, NULL),
+		      mtk_ccci_rpc_answer(&board, req, rpc_request(req, 0x4005, 0, NULL, NULL),
 					  reply, sizeof(reply)), 0x4005, -2);
 }
 
@@ -774,14 +811,14 @@ static void rpc_board_property(struct kunit *test)
 	const void *data[1] = { in };
 	u32 len = sizeof(in);
 
-	KUNIT_ASSERT_EQ(test, mtk_ccci_rpc_answer(req, rpc_request(req, 0x400e, 1, data, &len),
+	KUNIT_ASSERT_EQ(test, mtk_ccci_rpc_answer(&board, req, rpc_request(req, 0x400e, 1, data, &len),
 						  reply, sizeof(reply)), 104);
 	KUNIT_EXPECT_EQ(test, get_unaligned_le32(reply + 20), 2);
 	KUNIT_EXPECT_EQ(test, get_unaligned_le32(reply + 24), 4);
 	KUNIT_EXPECT_EQ(test, get_unaligned_le32(reply + 28), 0);
 	KUNIT_EXPECT_EQ(test, get_unaligned_le32(reply + 32), 68);
 	KUNIT_EXPECT_NULL(test, memchr_inv(reply + 36, 0x0f, 68));
-	KUNIT_EXPECT_EQ(test, mtk_ccci_rpc_answer(req, rpc_request(req, 0x400e, 1, data, &len),
+	KUNIT_EXPECT_EQ(test, mtk_ccci_rpc_answer(&board, req, rpc_request(req, 0x400e, 1, data, &len),
 						  reply, 103), -ENOSPC);
 }
 
@@ -793,7 +830,7 @@ static void rpc_system_property(struct kunit *test)
 	u32 len = 12;
 
 	memset(reply, 0xa5, sizeof(reply));
-	KUNIT_ASSERT_EQ(test, mtk_ccci_rpc_answer(req, rpc_request(req, 0x400f, 1, data, &len),
+	KUNIT_ASSERT_EQ(test, mtk_ccci_rpc_answer(&board, req, rpc_request(req, 0x400f, 1, data, &len),
 						  reply, sizeof(reply)), 40);
 	KUNIT_EXPECT_EQ(test, get_unaligned_le32(reply + 4), 40);
 	KUNIT_EXPECT_EQ(test, get_unaligned_le32(reply + 20), 2);
@@ -819,15 +856,15 @@ static void rpc_malformed(struct kunit *test)
 	for (i = 0; i < ARRAY_SIZE(wrong); i++) {
 		len = rpc_request(req, 0x4002, 2, data, lens);
 		put_unaligned_le32(wrong[i].value, req + wrong[i].off);
-		KUNIT_EXPECT_EQ_MSG(test, mtk_ccci_rpc_answer(req, len, reply, sizeof(reply)),
+		KUNIT_EXPECT_EQ_MSG(test, mtk_ccci_rpc_answer(&board, req, len, reply, sizeof(reply)),
 				    -EBADMSG, "offset %u value 0x%x", wrong[i].off,
 				    wrong[i].value);
 	}
 	for (i = 0; i < 24; i++)
-		KUNIT_EXPECT_EQ(test, mtk_ccci_rpc_answer(req, i, reply, sizeof(reply)),
+		KUNIT_EXPECT_EQ(test, mtk_ccci_rpc_answer(&board, req, i, reply, sizeof(reply)),
 				-EBADMSG);
 	len = rpc_request(req, 0x4002, 2, data, lens);
-	KUNIT_EXPECT_EQ(test, mtk_ccci_rpc_answer(req, len, reply, 39), -ENOSPC);
+	KUNIT_EXPECT_EQ(test, mtk_ccci_rpc_answer(&board, req, len, reply, 39), -ENOSPC);
 }
 
 #define DMA_BASE	0x923456780ULL	/* above 4 GiB */
@@ -1049,6 +1086,7 @@ static struct kunit_case mtk_ccci_cases[] = {
 	KUNIT_CASE(hs2_known),
 	KUNIT_CASE(rpc_sim_detect),
 	KUNIT_CASE(rpc_numbers),
+	KUNIT_CASE(rpc_no_wiring),
 	KUNIT_CASE(rpc_unknown),
 	KUNIT_CASE(rpc_board_property),
 	KUNIT_CASE(rpc_system_property),

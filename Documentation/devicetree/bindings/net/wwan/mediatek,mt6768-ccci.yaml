@@ -90,6 +90,35 @@ properties:
   vmodem-supply:
     description: Supply of the modem's digital part.
 
+  fdd-band-gpios:
+    description:
+      Pins that tell the modem which radio bands the board has. The host only
+      tells it the numbers.
+    minItems: 4
+    maxItems: 4
+
+  io-channels:
+    items:
+      - description: Temperature of the radio, measured by the modem
+
+  sim1-gpios:
+    description:
+      Pins of SIM slot 1, driven by the modem. The host only tells it the numbers.
+    items:
+      - description: Card detection
+      - description: Clock
+      - description: Reset
+      - description: Data
+
+  sim2-gpios:
+    description:
+      Pins of SIM slot 2, driven by the modem. The host only tells it the numbers.
+    items:
+      - description: Card detection
+      - description: Clock
+      - description: Reset
+      - description: Data
+
   mediatek,apmixedsys:
     $ref: /schemas/types.yaml#/definitions/phandle
     description: System controller with the reference clock of the modem's PLLs.
@@ -136,6 +165,7 @@ examples:
   - |
     #include <dt-bindings/clock/mediatek,mt6768-infracfg-ao.h>
     #include <dt-bindings/clock/mediatek,mt6768-topckgen.h>
+    #include <dt-bindings/gpio/gpio.h>
     #include <dt-bindings/interrupt-controller/arm-gic.h>
     #include <dt-bindings/interrupt-controller/irq.h>
     #include <dt-bindings/power/mediatek,mt6768-power-controller.h>
@@ -179,6 +209,11 @@ examples:
         vmodem-supply = <&mt6358_vmodem_reg>;
         mediatek,apmixedsys = <&apmixedsys>;
         mediatek,infracfg = <&infracfg_ao>;
+        fdd-band-gpios = <&pio 37 GPIO_ACTIVE_HIGH>, <&pio 38 GPIO_ACTIVE_HIGH>,
+                         <&pio 40 GPIO_ACTIVE_HIGH>, <&pio 12 GPIO_ACTIVE_HIGH>;
+        sim1-gpios = <&pio 47 GPIO_ACTIVE_HIGH>, <&pio 172 GPIO_ACTIVE_HIGH>,
+                     <&pio 173 GPIO_ACTIVE_HIGH>, <&pio 174 GPIO_ACTIVE_HIGH>;
+        io-channels = <&auxadc 2>;
 
         modem-core {
             power-domains = <&spm MT6768_POWER_DOMAIN_MD1>;

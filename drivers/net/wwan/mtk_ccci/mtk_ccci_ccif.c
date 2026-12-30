@@ -106,13 +106,21 @@ void mtk_ccci_ccif_send_query(struct mtk_ccci *cc, const void *msg, size_t len)
 	cc->tx_on = true;
 }
 
-/* For tests of what happens then. Returns -EPIPE if the modem does not run. */
-int mtk_ccci_ccif_crash(struct mtk_ccci *cc)
+/*
+ * For tests of what happens then: let the modem crash, or with @damage make the
+ * queue of file requests look damaged. Returns -EPIPE if the modem does not run.
+ */
+int mtk_ccci_ccif_crash(struct mtk_ccci *cc, bool damage)
 {
 	guard(spinlock_irqsave)(&cc->tx_lock);
 	if (!cc->tx_on)
 		return -EPIPE;
-	ring_bell(cc, CH_STOP_YOURSELF);
+	if (damage) {
+		mtk_ccci_ring_damage(&cc->ring[QUEUE_FILES]);
+		schedule_work(&cc->rx_work);
+	} else {
+		ring_bell(cc, CH_STOP_YOURSELF);
+	}
 	return 0;
 }
 
@@ -196,7 +204,7 @@ static void rx_work(struct work_struct *work)
 			continue;
 		len = -ENODATA;
 		tries = 0;
-		while (queue_ready(cc, i)) {
+		while (READ_ONCE(cc->tx_on) && queue_ready(cc, i)) {
 			len = mtk_ccci_ring_read(&cc->ring[i], cc->rx_msg, sizeof(cc->rx_msg));
 			if (len > 0) {
 				mtk_ccci_receive(cc, cc->rx_msg, len);
@@ -209,8 +217,12 @@ static void rx_work(struct work_struct *work)
 			}
 		}
 		if (len < 0 && len != -ENODATA) {
+			/* Whoever waits for this queue would wait for ever. */
 			dev_err(cc->dev, "queue %d is damaged: %zd\n", i, len);
 			__set_bit(i, &cc->broken);
+			scoped_guard(spinlock_irqsave, &cc->irq_lock)
+				set_result(cc, MTK_CCCI_FAILED);
+			schedule_work(&cc->crash_work);
 		}
 	}
 }

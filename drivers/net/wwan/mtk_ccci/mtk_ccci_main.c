@@ -23,7 +23,7 @@ static unsigned int last_step = STEP_ANSWER;
 module_param(last_step, uint, 0600);
 MODULE_PARM_DESC(last_step, "Stop a start after this step, 1 to 7 (default: 7, all)");
 
-static unsigned int hs1_timeout_ms = 30000;
+static unsigned int hs1_timeout_ms = 5000;	/* it takes about 70 */
 module_param(hs1_timeout_ms, uint, 0600);
 MODULE_PARM_DESC(hs1_timeout_ms, "How long the modem may take to send its first message");
 
@@ -223,6 +223,7 @@ static int reboot_event(struct notifier_block *nb, unsigned long action, void *d
 {
 	struct mtk_ccci *cc = container_of(nb, struct mtk_ccci, reboot_nb);
 
+	WRITE_ONCE(cc->going_down, true);
 	mtk_ccci_stop(cc);
 	return NOTIFY_DONE;
 }
@@ -232,6 +233,8 @@ static int start_modem(struct mtk_ccci *cc, enum mtk_ccci_step last)
 	ktime_t begin = ktime_get();
 	int ret;
 
+	if (READ_ONCE(cc->going_down))
+		return -ESHUTDOWN;
 	if (cc->on && get_state(cc) != MTK_CCCI_FAILED)
 		return -EBUSY;
 	mtk_ccci_at_stop(cc);
@@ -502,7 +505,7 @@ DEFINE_SHOW_ATTRIBUTE(report);
 
 static int crash_set(void *data, u64 val)
 {
-	return mtk_ccci_ccif_crash(data);
+	return mtk_ccci_ccif_crash(data, val == 2);
 }
 DEFINE_DEBUGFS_ATTRIBUTE(crash_fops, NULL, crash_set, "%llu\n");
 
@@ -556,7 +559,7 @@ static void mtk_ccci_remove(struct platform_device *pdev)
 
 	mtk_ccci_files_exit(cc);
 	debugfs_remove_recursive(cc->debugfs);
-	stop_modem(cc, MTK_CCCI_OFF);
+	mtk_ccci_stop(cc);
 	cancel_work_sync(&cc->crash_work);
 }
 

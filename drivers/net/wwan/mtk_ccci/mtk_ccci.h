@@ -2,10 +2,10 @@
 #ifndef __MTK_CCCI_H
 #define __MTK_CCCI_H
 
+#include <linux/cdev.h>
 #include <linux/clk.h>
 #include <linux/completion.h>
 #include <linux/ktime.h>
-#include <linux/miscdevice.h>
 #include <linux/mutex.h>
 #include <linux/notifier.h>
 #include <linux/skbuff.h>
@@ -122,7 +122,8 @@ struct mtk_ccci {
 	bool tx_on;
 	u16 tx_seq[MTK_CCCI_MSG_CHANNELS];
 
-	struct miscdevice files;
+	struct cdev files_cdev;
+	dev_t files_dev;
 	unsigned long files_open;	/* bit 0 */
 	struct sk_buff_head files_rx;
 	wait_queue_head_t wait;		/* for a message or another state */
@@ -133,7 +134,9 @@ struct mtk_ccci {
 	struct work_struct crash_work;
 	struct notifier_block domain_nb;
 	bool domain_on;			/* as the power domain itself reports */
+	bool domain_cycled;
 	struct notifier_block reboot_nb;
+	bool going_down;		/* no more starts */
 
 	spinlock_t irq_lock;		/* the fields below */
 	enum mtk_ccci_state state;
@@ -158,7 +161,7 @@ int mtk_ccci_ccif_start(struct mtk_ccci *cc);
 void mtk_ccci_ccif_stop(struct mtk_ccci *cc);
 u32 mtk_ccci_ccif_pending(struct mtk_ccci *cc);
 void mtk_ccci_ccif_send_query(struct mtk_ccci *cc, const void *msg, size_t len);
-int mtk_ccci_ccif_crash(struct mtk_ccci *cc);
+int mtk_ccci_ccif_crash(struct mtk_ccci *cc, bool damage);
 int mtk_ccci_send(struct mtk_ccci *cc, u16 channel, void *msg, size_t len);
 
 int mtk_ccci_start(struct mtk_ccci *cc);

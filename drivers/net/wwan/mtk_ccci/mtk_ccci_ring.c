@@ -64,6 +64,12 @@ static void copy_in(u8 *data, u32 len, u32 pos, const void *src, u32 count)
 	memcpy(data, src + first, count - first);
 }
 
+/* For a test: the modem says that it has written to a place that cannot be. */
+void mtk_ccci_ring_damage(struct mtk_ccci_ring *ring)
+{
+	set_pos(ring, RING_RX_WRITE, 4);
+}
+
 /*
  * Take the next message. Returns its length, -ENODATA if there is none,
  * -EMSGSIZE if it does not fit into @buf, or -EBADMSG if the ring is damaged.

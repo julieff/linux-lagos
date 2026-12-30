@@ -25,6 +25,7 @@ struct mtk_ccci_ring {
 };
 
 ssize_t mtk_ccci_ring_read(struct mtk_ccci_ring *ring, void *buf, size_t size);
+void mtk_ccci_ring_damage(struct mtk_ccci_ring *ring);
 int mtk_ccci_ring_write(struct mtk_ccci_ring *ring, const void *msg, size_t len);
 
 #endif

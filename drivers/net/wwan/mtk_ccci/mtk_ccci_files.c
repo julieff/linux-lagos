@@ -5,9 +5,10 @@
  * as long as it is open.
  */
 
+#include <linux/cdev.h>
 #include <linux/delay.h>
+#include <linux/device.h>
 #include <linux/fs.h>
-#include <linux/miscdevice.h>
 #include <linux/poll.h>
 #include <linux/skbuff.h>
 #include <linux/slab.h>
@@ -55,7 +56,7 @@ static bool modem_runs(struct mtk_ccci *cc)
 
 static int files_open(struct inode *inode, struct file *file)
 {
-	struct mtk_ccci *cc = container_of(file->private_data, struct mtk_ccci, files);
+	struct mtk_ccci *cc = container_of(inode->i_cdev, struct mtk_ccci, files_cdev);
 	int ret;
 
 	if (test_and_set_bit(0, &cc->files_open))
@@ -161,18 +162,51 @@ static const struct file_operations files_fops = {
 	.poll = files_poll,
 };
 
+/*
+ * Not a misc device: opening one of those holds a lock that all of them share,
+ * and this open takes as long as the modem takes to start.
+ */
+static const struct class files_class = {
+	.name = "mtk_ccci",
+};
+
 int mtk_ccci_files_init(struct mtk_ccci *cc)
 {
+	struct device *dev;
+	int ret;
+
 	skb_queue_head_init(&cc->files_rx);
-	cc->files.minor = MISC_DYNAMIC_MINOR;
-	cc->files.name = "mtk_ccci_files";
-	cc->files.fops = &files_fops;
-	cc->files.parent = cc->dev;
-	cc->files.mode = 0600;
-	return misc_register(&cc->files);
+	ret = class_register(&files_class);
+	if (ret)
+		return ret;
+	ret = alloc_chrdev_region(&cc->files_dev, 0, 1, "mtk_ccci");
+	if (ret)
+		goto err_class;
+	cdev_init(&cc->files_cdev, &files_fops);
+	cc->files_cdev.owner = THIS_MODULE;
+	ret = cdev_add(&cc->files_cdev, cc->files_dev, 1);
+	if (ret)
+		goto err_region;
+	dev = device_create(&files_class, cc->dev, cc->files_dev, NULL, "mtk_ccci_files");
+	if (IS_ERR(dev)) {
+		ret = PTR_ERR(dev);
+		goto err_cdev;
+	}
+	return 0;
+
+err_cdev:
+	cdev_del(&cc->files_cdev);
+err_region:
+	unregister_chrdev_region(cc->files_dev, 1);
+err_class:
+	class_unregister(&files_class);
+	return ret;
 }
 
 void mtk_ccci_files_exit(struct mtk_ccci *cc)
 {
-	misc_deregister(&cc->files);
+	device_destroy(&files_class, cc->files_dev);
+	cdev_del(&cc->files_cdev);
+	unregister_chrdev_region(cc->files_dev, 1);
+	class_unregister(&files_class);
 }

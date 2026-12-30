@@ -143,8 +143,12 @@ int mtk_ccci_send(struct mtk_ccci *cc, u16 channel, void *msg, size_t len)
 	hdr->channel = cpu_to_le16(channel);
 	hdr->seq = cpu_to_le16(seq);
 	ret = mtk_ccci_ring_write(&cc->ring[queue], msg, len);
-	if (ret)
+	if (ret) {
+		if (ret != -EAGAIN)
+			dev_err_ratelimited(cc->dev, "cannot send on queue %d: %d, ring %*ph\n",
+					    queue, ret, 32, cc->ring[queue].base);
 		return ret;
+	}
 	cc->tx_seq[channel]++;
 	ring_bell(cc, queue);
 	return 0;

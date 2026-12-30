@@ -145,7 +145,13 @@ static int step_clocks(struct mtk_ccci *cc)
 	if (ret)
 		return ret;
 	__set_bit(ON_VCORE, &cc->on);
-	ret = regulator_set_voltage(cc->vmodem, VMODEM_UV, VMODEM_UV);
+	/* The running modem changes this voltage itself. The regulator core does
+	 * not know, and ignores a request that is the same as the last one. So ask
+	 * for something else first.
+	 */
+	ret = regulator_set_voltage(cc->vmodem, VMODEM_UV, VMODEM_UV + 1);
+	if (!ret)
+		ret = regulator_set_voltage(cc->vmodem, VMODEM_UV, VMODEM_UV);
 	if (!ret)
 		ret = regulator_enable(cc->vmodem);
 	if (ret)

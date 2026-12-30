@@ -2,6 +2,7 @@
 /* Driver for the modem built into MediaTek's MT6768. */
 
 #include <linux/debugfs.h>
+#include <linux/delay.h>
 #include <linux/io.h>
 #include <linux/jiffies.h>
 #include <linux/ktime.h>
@@ -130,15 +131,20 @@ static void trace_message(struct mtk_ccci *cc, const struct mtk_ccci_hdr *hdr, s
 /* The modem names what it asks for: no more than board wiring. */
 static void answer_rpc(struct mtk_ccci *cc, const void *msg, size_t len)
 {
+	int ret, size, tries;
 	u8 reply[128];
-	int ret;
 
 	if (len > sizeof(struct mtk_ccci_hdr) + 12 &&
 	    get_unaligned_le32(msg + sizeof(struct mtk_ccci_hdr)) == MTK_CCCI_RPC_PROPERTY)
 		dev_dbg(cc->dev, "property %*pE\n", (int)min(len - 28, 64), msg + 28);
-	ret = mtk_ccci_rpc_answer(msg, len, reply, sizeof(reply));
-	if (ret > 0)
-		ret = mtk_ccci_send(cc, CH_RPC_TX, reply, ret);
+	size = mtk_ccci_rpc_answer(msg, len, reply, sizeof(reply));
+	ret = size;
+	for (tries = 0; size > 0 && tries < 100; tries++) {
+		ret = mtk_ccci_send(cc, CH_RPC_TX, reply, size);
+		if (ret != -EAGAIN)
+			break;
+		usleep_range(500, 1000);
+	}
 	if (ret < 0)
 		dev_err_ratelimited(cc->dev, "cannot answer a question of the modem: %d\n", ret);
 }

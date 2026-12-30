@@ -110,8 +110,8 @@ ssize_t mtk_ccci_ring_read(struct mtk_ccci_ring *ring, void *buf, size_t size)
 }
 
 /*
- * Add a message. Returns -EAGAIN if the ring is full, -EMSGSIZE if the message
- * can never fit, or -EBADMSG if the ring is damaged.
+ * Add a message. Returns -EAGAIN if there is no room now, -EMSGSIZE if the
+ * message can never fit, or -EBADMSG if our own position is damaged.
  */
 int mtk_ccci_ring_write(struct mtk_ccci_ring *ring, const void *msg, size_t len)
 {
@@ -127,8 +127,11 @@ int mtk_ccci_ring_write(struct mtk_ccci_ring *ring, const void *msg, size_t len)
 	/* A full ring would look like an empty one. */
 	if (len > size || ALIGN(len, PACKET_ALIGN) + PACKET_FRAME >= size)
 		return -EMSGSIZE;
-	if (!pos_ok(read, size) || !pos_ok(write, size))
+	if (!pos_ok(write, size))
 		return -EBADMSG;
+	/* The modem moves its position in several steps. Wait for the last one. */
+	if (!pos_ok(read, size))
+		return -EAGAIN;
 	padded = ALIGN(len, PACKET_ALIGN);
 	used = write >= read ? write - read : write + size - read;
 	if (padded + PACKET_FRAME >= size - used)

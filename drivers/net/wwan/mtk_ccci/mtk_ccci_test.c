@@ -473,8 +473,11 @@ static void ring_write_full(struct kunit *test)
 
 	KUNIT_EXPECT_EQ(test, mtk_ccci_ring_write(ring, msg, RING_TX), -EMSGSIZE);
 	KUNIT_EXPECT_EQ(test, mtk_ccci_ring_write(ring, msg, 15), -EINVAL);
+	/* The modem moves its position in steps: not there yet is not damaged. */
 	ring_pos(ring, 0, 0, RING_TX, 0);
-	KUNIT_EXPECT_EQ(test, mtk_ccci_ring_write(ring, msg, 16), -EBADMSG);
+	KUNIT_EXPECT_EQ(test, mtk_ccci_ring_write(ring, msg, 16), -EAGAIN);
+	ring_pos(ring, 0, 0, 4, 0);
+	KUNIT_EXPECT_EQ(test, mtk_ccci_ring_write(ring, msg, 16), -EAGAIN);
 	ring_pos(ring, 0, 0, 0, 0xfffffff8);
 	KUNIT_EXPECT_EQ(test, mtk_ccci_ring_write(ring, msg, 16), -EBADMSG);
 	KUNIT_EXPECT_NULL(test, memchr_inv(ring->base + 32 + RING_RX + RING_TX, 0xa5, 72));

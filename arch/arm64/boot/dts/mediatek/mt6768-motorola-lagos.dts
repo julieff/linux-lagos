@@ -295,6 +295,13 @@
 };
 
 &ccci {
+	fdd-band-gpios = <&pio 37 GPIO_ACTIVE_HIGH>, <&pio 38 GPIO_ACTIVE_HIGH>,
+			 <&pio 40 GPIO_ACTIVE_HIGH>, <&pio 12 GPIO_ACTIVE_HIGH>;
+	io-channels = <&auxadc 2>;
+	sim1-gpios = <&pio 47 GPIO_ACTIVE_HIGH>, <&pio 172 GPIO_ACTIVE_HIGH>,
+		     <&pio 173 GPIO_ACTIVE_HIGH>, <&pio 174 GPIO_ACTIVE_HIGH>;
+	sim2-gpios = <&pio 46 GPIO_ACTIVE_HIGH>, <&pio 157 GPIO_ACTIVE_HIGH>,
+		     <&pio 156 GPIO_ACTIVE_HIGH>, <&pio 155 GPIO_ACTIVE_HIGH>;
 	vcore-supply = <&dvfsrc_vcore>;
 	vmodem-supply = <&mt6358_vmodem_reg>;
 	status = "okay";

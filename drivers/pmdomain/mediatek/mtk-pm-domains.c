@@ -482,6 +482,13 @@ static int scpsys_ctl_pwrseq_on(struct scpsys_domain *pd)
 	bool do_rtff_nrestore, tmp;
 	int ret;
 
+	/*
+	 * The bootloader may leave a domain off with its reset released. Switched
+	 * on like that, what is in it would never be reset.
+	 */
+	if (!scpsys_domain_is_on(pd))
+		regmap_clear_bits(scpsys->base, pd->data->ctl_offs, PWR_RST_B_BIT);
+
 	/* subsys power on */
 	regmap_set_bits(scpsys->base, pd->data->ctl_offs, PWR_ON_BIT);
 	regmap_set_bits(scpsys->base, pd->data->ctl_offs, PWR_ON_2ND_BIT);

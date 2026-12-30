@@ -378,6 +378,11 @@ static int attach_core(struct mtk_ccci *cc)
 		of_platform_device_destroy(&cc->core_pdev->dev, NULL);
 		return dev_err_probe(cc->dev, ret, "cannot attach the power domain\n");
 	}
+	/*
+	 * A resume switches the domains of all devices on, used or not. Keep the
+	 * PM core away: mtk_ccci_suspend() refuses to sleep while this one is on.
+	 */
+	dev_pm_syscore_device(&cc->core_pdev->dev, true);
 	pm_runtime_enable(&cc->core_pdev->dev);
 	return devm_add_action_or_reset(cc->dev, detach_core, cc->core_pdev);
 }

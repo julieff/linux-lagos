@@ -70,12 +70,18 @@ enum {
 	ON_WDT_IRQ,
 };
 
+/*
+ * Not all secure firmware knows these requests: that of the Moto G06 answers
+ * SMCCC_RET_NOT_SUPPORTED to each, and the modem runs all the same.
+ */
 static void secure_call(struct mtk_ccci *cc, u32 request, u32 arg)
 {
 	struct arm_smccc_res res;
 
 	arm_smccc_smc(MTK_SIP_KERNEL_CCCI_CONTROL, request, arg, 0, 0, 0, 0, 0, &res);
-	if (res.a0)
+	if ((int)res.a0 == SMCCC_RET_NOT_SUPPORTED)
+		dev_info_once(cc->dev, "the secure firmware has no modem requests\n");
+	else if (res.a0)
 		dev_info(cc->dev, "secure call %u(%u) returned 0x%lx\n", request, arg, res.a0);
 }
 

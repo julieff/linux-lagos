@@ -8,6 +8,8 @@
 
 #include "mtk_ccci.h"
 
+#define DBM_GUARD	0x44444444
+
 /* Parts of the shared areas that MediaTek's driver clears before a start. The
  * bootloader has filled in some of the others.
  */
@@ -46,15 +48,27 @@ int mtk_ccci_shm_prepare(struct mtk_ccci *cc)
 {
 	void *nc = cc->area[MTK_CCCI_NC].virt;
 	u32 offs[MTK_CCCI_QUEUES];
+	__le32 *dbm = nc + MTK_CCCI_NC_DBM;
 	int i, ret;
 
 	for (i = 0; i < ARRAY_SIZE(cleared); i++)
 		memset(cc->area[cleared[i].area].virt + cleared[i].off, 0, cleared[i].len);
 	ret = mtk_ccci_rings_init(nc + MTK_CCCI_NC_RINGS, MTK_CCCI_NC_RINGS_SIZE,
 				  mtk_ccci_rings, offs);
-	if (!ret)
-		ret = mtk_ccci_rings_init(nc + MTK_CCCI_NC_EXP_RINGS,
-					  MTK_CCCI_NC_EXP_RINGS_SIZE, mtk_ccci_exp_rings, offs);
+	if (ret)
+		return ret;
+	for (i = 0; i < MTK_CCCI_QUEUES; i++) {
+		cc->ring[i].base = nc + MTK_CCCI_NC_RINGS + offs[i];
+		cc->ring[i].rx_len = mtk_ccci_rings[i].rx;
+		cc->ring[i].tx_len = mtk_ccci_rings[i].tx;
+	}
+	/* A table for power limits, all zero, with a guard on each side */
+	dbm[0] = cpu_to_le32(DBM_GUARD);
+	dbm[1] = cpu_to_le32(DBM_GUARD);
+	dbm[42] = cpu_to_le32(DBM_GUARD);
+	dbm[43] = cpu_to_le32(DBM_GUARD);
+	ret = mtk_ccci_rings_init(nc + MTK_CCCI_NC_EXP_RINGS, MTK_CCCI_NC_EXP_RINGS_SIZE,
+				  mtk_ccci_exp_rings, offs);
 	/* All of it has to be in memory before the modem starts. */
 	wmb();
 	return ret;

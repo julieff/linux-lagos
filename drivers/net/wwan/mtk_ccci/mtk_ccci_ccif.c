@@ -12,14 +12,18 @@
 
 #include "mtk_ccci.h"
 
+#define CCIF_BUSY		0x04
+#define CCIF_TCHNUM		0x0c
 #define CCIF_RCHNUM		0x10
 #define CCIF_ACK		0x14
 #define CCIF_SRAM		0x100
 #define CCIF_SRAM_WORDS		128
 
 /* The last three words tell the modem where to leave its debug data. */
+#define CCIF_SRAM_QUERY		(CCIF_SRAM + MTK_CCCI_HS1_LEN)	/* our message */
 #define CCIF_DBG_MAGIC		0x7274626E
 
+#define CH_RINGS		GENMASK(14, 0)	/* there is a message in this ring */
 #define CH_SRAM			15		/* there is a message in the SRAM */
 #define CH_CRASH		GENMASK(19, 16)
 
@@ -28,7 +32,8 @@ static void set_result(struct mtk_ccci *cc, enum mtk_ccci_state state)
 {
 	bool starting = cc->state == MTK_CCCI_STARTING;
 
-	if (starting || (cc->state == MTK_CCCI_HANDSHAKE1 && state == MTK_CCCI_FAILED))
+	if (starting || (state == MTK_CCCI_FAILED &&
+			 (cc->state == MTK_CCCI_HANDSHAKE1 || cc->state == MTK_CCCI_READY)))
 		cc->state = state;
 	if (starting)
 		complete(&cc->started);
@@ -67,9 +72,98 @@ static irqreturn_t ccif_irq(int irq, void *data)
 		cc->irqs[ch]++;
 	if (channels & BIT(CH_SRAM))
 		read_message(cc);
+	if (channels & CH_RINGS)
+		schedule_work(&cc->rx_work);
 	if (channels & CH_CRASH)
 		set_result(cc, MTK_CCCI_FAILED);
 	return IRQ_HANDLED;
+}
+
+/* Raise an interrupt on the other side. */
+static void ring_bell(struct mtk_ccci *cc, unsigned int ch)
+{
+	writel(BIT(ch), cc->ap + CCIF_BUSY);
+	writel(ch, cc->ap + CCIF_TCHNUM);
+}
+
+/* The answer to handshake 1 goes the same way. The rings are used after it. */
+void mtk_ccci_ccif_send_query(struct mtk_ccci *cc, const void *msg, size_t len)
+{
+	guard(spinlock_irqsave)(&cc->tx_lock);
+	__iowrite32_copy(cc->ap + CCIF_SRAM_QUERY, msg, len / 4);
+	ring_bell(cc, CH_SRAM);
+	cc->tx_seq[CH_CONTROL_TX] = 1;
+	cc->tx_on = true;
+}
+
+static int channel_queue(u16 channel)
+{
+	switch (channel) {
+	case CH_CONTROL_TX:
+	case CH_SYSTEM_TX:
+		return 0;
+	case CH_RPC_TX:
+		return 1;
+	case CH_FILES_TX:
+		return 4;
+	case CH_AT_TX:
+		return 5;
+	default:
+		return -EINVAL;
+	}
+}
+
+/*
+ * Send @msg, which begins with a header. This fills in the channel and the
+ * sequence number, the caller the rest. Returns -EAGAIN if the ring is full
+ * and -EPIPE if the modem does not run.
+ */
+int mtk_ccci_send(struct mtk_ccci *cc, u16 channel, void *msg, size_t len)
+{
+	int ret, queue = channel_queue(channel);
+	struct mtk_ccci_hdr *hdr = msg;
+	u16 seq;
+
+	if (queue < 0 || len < MTK_CCCI_HDR_LEN)
+		return -EINVAL;
+
+	guard(spinlock_irqsave)(&cc->tx_lock);
+	if (!cc->tx_on)
+		return -EPIPE;
+	/* The modem checks the numbers of messages with the top bit. It gets the
+	 * ones to its file and RPC tasks in any order once it has started.
+	 */
+	seq = cc->tx_seq[channel] & 0x7fff;
+	if (READ_ONCE(cc->state) != MTK_CCCI_READY ||
+	    (channel != CH_FILES_TX && channel != CH_RPC_TX))
+		seq |= BIT(15);
+	hdr->channel = cpu_to_le16(channel);
+	hdr->seq = cpu_to_le16(seq);
+	ret = mtk_ccci_ring_write(&cc->ring[queue], msg, len);
+	if (ret)
+		return ret;
+	cc->tx_seq[channel]++;
+	ring_bell(cc, queue);
+	return 0;
+}
+
+static void rx_work(struct work_struct *work)
+{
+	struct mtk_ccci *cc = container_of(work, struct mtk_ccci, rx_work);
+	ssize_t len;
+	int i;
+
+	for (i = 0; i < MTK_CCCI_QUEUES; i++) {
+		if (!cc->ring[i].rx_len || test_bit(i, &cc->broken))
+			continue;
+		while ((len = mtk_ccci_ring_read(&cc->ring[i], cc->rx_msg,
+						 sizeof(cc->rx_msg))) > 0)
+			mtk_ccci_receive(cc, cc->rx_msg, len);
+		if (len != -ENODATA) {
+			dev_err(cc->dev, "queue %d is damaged: %zd\n", i, len);
+			__set_bit(i, &cc->broken);
+		}
+	}
 }
 
 int mtk_ccci_ccif_start(struct mtk_ccci *cc)
@@ -90,6 +184,8 @@ int mtk_ccci_ccif_start(struct mtk_ccci *cc)
 	       sram + (CCIF_SRAM_WORDS - 2) * 4);
 	writel(MTK_CCCI_NC_DBG_SIZE, sram + (CCIF_SRAM_WORDS - 1) * 4);
 
+	cc->broken = 0;
+	memset(cc->tx_seq, 0, sizeof(cc->tx_seq));
 	enable_irq(cc->ccif_irq[0]);
 	enable_irq(cc->ccif_irq[1]);
 	return 0;
@@ -97,8 +193,11 @@ int mtk_ccci_ccif_start(struct mtk_ccci *cc)
 
 void mtk_ccci_ccif_stop(struct mtk_ccci *cc)
 {
+	scoped_guard(spinlock_irqsave, &cc->tx_lock)
+		cc->tx_on = false;
 	disable_irq(cc->ccif_irq[0]);
 	disable_irq(cc->ccif_irq[1]);
+	cancel_work_sync(&cc->rx_work);
 	reset_control_reset(cc->mailbox_reset);
 }
 
@@ -113,6 +212,8 @@ int mtk_ccci_ccif_init(struct mtk_ccci *cc)
 	struct platform_device *pdev = to_platform_device(cc->dev);
 	int i, ret;
 
+	spin_lock_init(&cc->tx_lock);
+	INIT_WORK(&cc->rx_work, rx_work);
 	for (i = 0; i < ARRAY_SIZE(names); i++) {
 		cc->ccif_irq[i] = platform_get_irq_byname(pdev, names[i]);
 		if (cc->ccif_irq[i] < 0)

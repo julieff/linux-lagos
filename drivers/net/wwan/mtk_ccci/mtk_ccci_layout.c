@@ -8,8 +8,6 @@
 
 #include "mtk_ccci_layout.h"
 
-#define MTK_CCCI_MODEM_SHARED	0x40000000
-
 /* A ring: marker twice, read, write and length of each direction, data, marker twice */
 #define RING_HEAD		0xEE0000EE
 #define RING_TAIL		0xFF0000FF

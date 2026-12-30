@@ -285,7 +285,7 @@ int mtk_ccci_power_on(struct mtk_ccci *cc, enum mtk_ccci_step last)
 	enum mtk_ccci_step step;
 	int ret;
 
-	for (step = STEP_MAILBOX; step <= last; step++) {
+	for (step = STEP_MAILBOX; step <= min(last, STEP_BOOT); step++) {
 		/* If the phone resets, the last of these lines says where. */
 		dev_info(cc->dev, "start: %s\n", steps[step].name);
 		cc->step = step;
@@ -336,7 +336,8 @@ static irqreturn_t wdt_irq(int irq, void *data)
 	cc->wdt_count++;
 	if (cc->state == MTK_CCCI_STARTING)
 		complete(&cc->started);
-	if (cc->state == MTK_CCCI_STARTING || cc->state == MTK_CCCI_HANDSHAKE1)
+	if (cc->state == MTK_CCCI_STARTING || cc->state == MTK_CCCI_HANDSHAKE1 ||
+	    cc->state == MTK_CCCI_READY)
 		cc->state = MTK_CCCI_FAILED;
 	return IRQ_HANDLED;
 }

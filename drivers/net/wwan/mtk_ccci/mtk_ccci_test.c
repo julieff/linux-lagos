@@ -6,6 +6,7 @@
 #include <linux/string.h>
 #include <linux/unaligned.h>
 
+#include "mtk_ccci_hs.h"
 #include "mtk_ccci_layout.h"
 #include "mtk_ccci_ring.h"
 #include "mtk_ccci_tags.h"
@@ -496,6 +497,136 @@ static void ring_write_long(struct kunit *test)
 	KUNIT_EXPECT_EQ(test, get_unaligned_le32(r + 213024), 0xFF0000FF);
 }
 
+static const struct mtk_ccci_hs_info hs_info = {
+	.nc_addr = 0x40000000,
+	.nc_size = 0x1070000,
+	.c_addr = 0x46000000,
+	.c_size = 0x1620000,
+	.random = 0x12345678,
+	.seconds = 0x100000002,
+};
+
+/* The feature list that the phone's modem sends */
+static u8 *hs1_real(struct kunit *test)
+{
+	u8 *msg = hs1_message(test);
+
+	memset(msg + 20, 0, 64);
+	msg[20] = 2;
+	memset(msg + 21, 3, 34);
+	return msg;
+}
+
+/* Entry of a feature in our list: id, support, two zero bytes, length, data */
+static const u8 *hs_entry(struct kunit *test, const u8 *list, size_t size, u8 id)
+{
+	size_t off = 0;
+	int i;
+
+	for (i = 0; i < id; i++) {
+		KUNIT_ASSERT_LE(test, off + 8, size);
+		KUNIT_ASSERT_EQ(test, list[off], i);
+		off += 8 + get_unaligned_le32(list + off + 4);
+	}
+	KUNIT_ASSERT_LE(test, off + 8, size);
+	KUNIT_ASSERT_EQ(test, list[off], id);
+	KUNIT_ASSERT_EQ(test, get_unaligned_le16(list + off + 2), 0);
+	KUNIT_ASSERT_LE(test, off + 8 + get_unaligned_le32(list + off + 4), size);
+	return list + off;
+}
+
+static void hs_answer_real(struct kunit *test)
+{
+	static const struct { u8 id, support; u32 len, words[4]; } want[] = {
+		{ 0, 2, 16, { 0, 0, 2, 0 } },
+		{ 1, 2, 8, { 0x40000000, 0x10000 } },
+		{ 2, 2, 8, { 0x40028000, 738304 } },
+		{ 3, 1 },
+		{ 7, 2, 16, { 0x12345678 } },
+		{ 9, 1 },
+		{ 10, 2, 16, { 3 } },
+		{ 11, 2, 16, { 2, 1 } },
+		{ 27, 2 },
+		{ 28, 2, 8, { 0x400dc400, 123904 } },
+		{ 34, 1 },
+		{ 35, 0 },
+		{ 63, 0 },
+	};
+	u8 *list = kunit_kzalloc(test, MTK_CCCI_RUNTIME_SIZE, GFP_KERNEL);
+	const u8 *entry;
+	int i, j, len;
+
+	KUNIT_ASSERT_NOT_NULL(test, list);
+	len = mtk_ccci_hs_answer(hs1_real(test), &hs_info, list, MTK_CCCI_RUNTIME_SIZE);
+	/* 64 entries, and data for features 0, 1, 2, 7, 10, 11 and 28 */
+	KUNIT_ASSERT_EQ(test, len, 64 * 8 + 4 * 16 + 3 * 8);
+	for (i = 0; i < ARRAY_SIZE(want); i++) {
+		entry = hs_entry(test, list, len, want[i].id);
+		KUNIT_EXPECT_EQ_MSG(test, entry[1], want[i].support, "feature %u", want[i].id);
+		KUNIT_EXPECT_EQ_MSG(test, get_unaligned_le32(entry + 4), want[i].len,
+				    "feature %u", want[i].id);
+		for (j = 0; j < want[i].len / 4; j++)
+			KUNIT_EXPECT_EQ_MSG(test, get_unaligned_le32(entry + 8 + 4 * j),
+					    want[i].words[j], "feature %u", want[i].id);
+	}
+}
+
+static void hs_answer_refuses(struct kunit *test)
+{
+	u8 *list = kunit_kzalloc(test, MTK_CCCI_RUNTIME_SIZE, GFP_KERNEL);
+	u8 *hs1 = hs1_real(test);
+
+	KUNIT_ASSERT_NOT_NULL(test, list);
+	KUNIT_EXPECT_EQ(test, mtk_ccci_hs_answer(hs1, &hs_info, list, 599), -ENOSPC);
+	KUNIT_EXPECT_EQ(test, mtk_ccci_hs_answer(hs1, &hs_info, list, 600), 600);
+	/* The modem insists on something that we do not have. */
+	hs1[20 + 9] = 2;
+	KUNIT_EXPECT_EQ(test, mtk_ccci_hs_answer(hs1, &hs_info, list, MTK_CCCI_RUNTIME_SIZE),
+			-EOPNOTSUPP);
+	/* A newer version of something optional: no; of something required: refuse. */
+	hs1 = hs1_real(test);
+	hs1[20 + 7] = 0x13;
+	KUNIT_ASSERT_GT(test, mtk_ccci_hs_answer(hs1, &hs_info, list, MTK_CCCI_RUNTIME_SIZE), 0);
+	KUNIT_EXPECT_EQ(test, hs_entry(test, list, MTK_CCCI_RUNTIME_SIZE, 7)[1], 1);
+	hs1[20 + 7] = 0x12;
+	KUNIT_EXPECT_EQ(test, mtk_ccci_hs_answer(hs1, &hs_info, list, MTK_CCCI_RUNTIME_SIZE),
+			-EOPNOTSUPP);
+}
+
+static void hs_query(struct kunit *test)
+{
+	static const struct { u32 off, value; } want[] = {
+		{ 0, 0 }, { 4, 172 }, { 8, 1 }, { 12, 0x5555FFFF },
+		{ 16, 0x43434349 }, { 20, 0x1000 }, { 80, 0 },
+		{ 84, 2 }, { 88, 0x4000e800 }, { 92, 0x800 }, { 96, 0x4000f000 }, { 100, 0x800 },
+		{ 104, 0x40000000 }, { 108, 0x1070000 }, { 112, 0x46000000 }, { 116, 0x1620000 },
+		{ 120, 0 }, { 164, 0 }, { 168, 0x43434349 },
+	};
+	u8 msg[MTK_CCCI_QUERY_LEN + 4];
+	int i;
+
+	memset(msg, 0xa5, sizeof(msg));
+	mtk_ccci_hs_query(&hs_info, msg);
+	for (i = 0; i < ARRAY_SIZE(want); i++)
+		KUNIT_EXPECT_EQ_MSG(test, get_unaligned_le32(msg + want[i].off), want[i].value,
+				    "offset %u", want[i].off);
+	KUNIT_EXPECT_EQ(test, msg[MTK_CCCI_QUERY_LEN], 0xa5);
+}
+
+static void hs2_known(struct kunit *test)
+{
+	u8 msg[16] = {};
+
+	KUNIT_EXPECT_TRUE(test, mtk_ccci_is_hs2(msg, 16));
+	KUNIT_EXPECT_FALSE(test, mtk_ccci_is_hs2(msg, 15));
+	KUNIT_EXPECT_FALSE(test, mtk_ccci_is_hs2(hs1_message(test), MTK_CCCI_HS1_LEN));
+	msg[4] = 4;		/* another control message */
+	KUNIT_EXPECT_FALSE(test, mtk_ccci_is_hs2(msg, 16));
+	msg[4] = 0;
+	msg[8] = 14;		/* another channel */
+	KUNIT_EXPECT_FALSE(test, mtk_ccci_is_hs2(msg, 16));
+}
+
 static struct kunit_case mtk_ccci_cases[] = {
 	KUNIT_CASE(tags_v2),
 	KUNIT_CASE(tags_v1),
@@ -522,6 +653,10 @@ static struct kunit_case mtk_ccci_cases[] = {
 	KUNIT_CASE(ring_write_wraps),
 	KUNIT_CASE(ring_write_full),
 	KUNIT_CASE(ring_write_long),
+	KUNIT_CASE(hs_answer_real),
+	KUNIT_CASE(hs_answer_refuses),
+	KUNIT_CASE(hs_query),
+	KUNIT_CASE(hs2_known),
 	{}
 };
 

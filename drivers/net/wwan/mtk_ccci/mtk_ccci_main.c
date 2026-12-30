@@ -8,14 +8,17 @@
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
+#include <linux/random.h>
 #include <linux/seq_file.h>
+#include <linux/sizes.h>
 #include <linux/unaligned.h>
 
 #include "mtk_ccci.h"
+#include "mtk_ccci_hs.h"
 
-static unsigned int last_step = STEP_BOOT;
+static unsigned int last_step = STEP_ANSWER;
 module_param(last_step, uint, 0600);
-MODULE_PARM_DESC(last_step, "Stop a start after this step, 1 to 6 (default: 6, all)");
+MODULE_PARM_DESC(last_step, "Stop a start after this step, 1 to 7 (default: 7, all)");
 
 static unsigned int hs1_timeout_ms = 30000;
 module_param(hs1_timeout_ms, uint, 0600);
@@ -25,6 +28,7 @@ static const char * const state_names[MTK_CCCI_STATES] = {
 	[MTK_CCCI_OFF] = "off",
 	[MTK_CCCI_STARTING] = "starting",
 	[MTK_CCCI_HANDSHAKE1] = "handshake1",
+	[MTK_CCCI_READY] = "ready",
 	[MTK_CCCI_PARTIAL] = "partial",
 	[MTK_CCCI_FAILED] = "failed",
 };
@@ -48,9 +52,83 @@ static void stop_modem(struct mtk_ccci *cc, enum mtk_ccci_state state)
 	mtk_ccci_power_off(cc);
 }
 
+/* Where the modem sees the cached area: the bootloader has decided that. */
+static u32 cached_offset(struct mtk_ccci *cc)
+{
+	const void *data;
+	size_t len;
+
+	if (mtk_ccci_tag_get(&cc->tags, "md1_smem_cahce_offset", sizeof(u32), &data, &len))
+		return SZ_128M;
+	return get_unaligned_le32(data);
+}
+
+static int answer_modem(struct mtk_ccci *cc)
+{
+	struct mtk_ccci_hs_info info = {
+		.nc_addr = mtk_ccci_nc_modem_addr(cc->area[MTK_CCCI_NC].phys, 0),
+		.nc_size = cc->area[MTK_CCCI_NC].size,
+		.c_addr = MTK_CCCI_MODEM_SHARED + cached_offset(cc),
+		.c_size = cc->area[MTK_CCCI_C].size,
+		.random = get_random_u32(),
+		.seconds = ktime_get_real_seconds(),
+	};
+	u32 msg[MTK_CCCI_QUERY_LEN / 4];
+	int ret;
+
+	ret = mtk_ccci_hs_answer(cc->hs1, &info,
+				 cc->area[MTK_CCCI_NC].virt + MTK_CCCI_NC_RUNTIME,
+				 MTK_CCCI_RUNTIME_SIZE);
+	if (ret < 0)
+		return ret;
+	mtk_ccci_hs_query(&info, msg);
+	/* The list has to be in memory before the modem hears of it. */
+	wmb();
+	cc->answered = ktime_get();
+	mtk_ccci_ccif_send_query(cc, msg, sizeof(msg));
+	return 0;
+}
+
+static void trace_message(struct mtk_ccci *cc, const struct mtk_ccci_hdr *hdr, size_t len)
+{
+	u16 channel = le16_to_cpu(hdr->channel);
+	struct mtk_ccci_trace *trace;
+
+	guard(spinlock_irqsave)(&cc->irq_lock);
+	if (channel < MTK_CCCI_MSG_CHANNELS)
+		cc->msgs[channel]++;
+	else
+		cc->rejected++;
+	if (cc->traces >= MTK_CCCI_TRACES)
+		return;
+	trace = &cc->trace[cc->traces++];
+	trace->channel = channel;
+	trace->seq = le16_to_cpu(hdr->seq);
+	trace->len = len;
+	trace->kind = 0;
+	trace->ms = ktime_ms_delta(ktime_get(), cc->answered);
+	if (channel == CH_CONTROL_RX || channel == CH_SYSTEM_RX)
+		trace->kind = le32_to_cpu(hdr->len);
+	else if ((channel == CH_FILES_RX || channel == CH_RPC_RX) && len >= sizeof(*hdr) + 4)
+		trace->kind = get_unaligned_le32(hdr + 1);
+}
+
+/* A message from a ring, in the order of arrival. The length is at least that
+ * of a header.
+ */
+void mtk_ccci_receive(struct mtk_ccci *cc, const void *msg, size_t len)
+{
+	trace_message(cc, msg, len);
+	if (!mtk_ccci_is_hs2(msg, len))
+		return;
+	guard(spinlock_irqsave)(&cc->irq_lock);
+	if (cc->state == MTK_CCCI_HANDSHAKE1)
+		cc->state = MTK_CCCI_READY;
+}
+
 static int start_modem(struct mtk_ccci *cc)
 {
-	enum mtk_ccci_step last = clamp_t(unsigned int, last_step, STEP_MAILBOX, STEP_BOOT);
+	enum mtk_ccci_step last = clamp_t(unsigned int, last_step, STEP_MAILBOX, STEP_ANSWER);
 	ktime_t begin = ktime_get();
 	int ret;
 
@@ -63,6 +141,8 @@ static int start_modem(struct mtk_ccci *cc)
 	scoped_guard(spinlock_irqsave, &cc->irq_lock) {
 		memset(cc->irqs, 0, sizeof(cc->irqs));
 		memset(cc->hs1, 0, sizeof(cc->hs1));
+		memset(cc->msgs, 0, sizeof(cc->msgs));
+		cc->traces = 0;
 		cc->rejected = 0;
 		cc->wdt_count = 0;
 		reinit_completion(&cc->started);
@@ -95,7 +175,16 @@ static int start_modem(struct mtk_ccci *cc)
 	}
 	mtk_ccci_power_settle(cc);
 	dev_info(cc->dev, "the modem runs, after %u ms\n", cc->start_ms);
-	return 0;
+	if (last < STEP_ANSWER)
+		return 0;
+
+	cc->step = STEP_ANSWER;
+	ret = answer_modem(cc);
+	if (ret) {
+		dev_err(cc->dev, "cannot answer the modem: %d\n", ret);
+		stop_modem(cc, MTK_CCCI_FAILED);
+	}
+	return ret;
 }
 
 static int power_show(struct seq_file *s, void *unused)
@@ -156,6 +245,14 @@ static int status_show(struct seq_file *s, void *unused)
 	seq_printf(s, "watchdog: %u\n", cc->wdt_count);
 	/* One byte each: the low half is the support mask, the high one the version. */
 	seq_printf(s, "features: %*phN\n", 64, cc->hs1 + 20);
+	seq_printf(s, "damaged queues: 0x%lx\n", cc->broken);
+	for (i = 0; i < MTK_CCCI_MSG_CHANNELS; i++)
+		if (cc->msgs[i])
+			seq_printf(s, "messages on %d: %u\n", i, cc->msgs[i]);
+	for (i = 0; i < cc->traces; i++)
+		seq_printf(s, "message: %u ms channel %u seq 0x%04x length %u kind 0x%x\n",
+			   cc->trace[i].ms, cc->trace[i].channel, cc->trace[i].seq,
+			   cc->trace[i].len, cc->trace[i].kind);
 	return 0;
 }
 DEFINE_SHOW_ATTRIBUTE(status);

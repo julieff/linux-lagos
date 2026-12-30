@@ -4,11 +4,14 @@
 
 #include <linux/clk.h>
 #include <linux/completion.h>
+#include <linux/ktime.h>
 #include <linux/mutex.h>
 #include <linux/spinlock.h>
 #include <linux/types.h>
+#include <linux/workqueue.h>
 
 #include "mtk_ccci_layout.h"
+#include "mtk_ccci_ring.h"
 #include "mtk_ccci_tags.h"
 
 struct dentry;
@@ -18,7 +21,20 @@ struct regmap;
 struct regulator;
 struct reset_control;
 
-#define MTK_CCCI_CHANNELS	24
+#define MTK_CCCI_CHANNELS	24	/* of the mailbox */
+#define MTK_CCCI_MSG_CHANNELS	256	/* of messages */
+
+/* Message channels. The modem sends on the even ones. */
+#define CH_CONTROL_RX		0
+#define CH_CONTROL_TX		1
+#define CH_SYSTEM_RX		2
+#define CH_SYSTEM_TX		3
+#define CH_AT_RX		10
+#define CH_AT_TX		12
+#define CH_FILES_RX		14
+#define CH_FILES_TX		15
+#define CH_RPC_RX		32
+#define CH_RPC_TX		33
 
 struct mtk_ccci_area {
 	phys_addr_t phys;
@@ -30,6 +46,7 @@ enum mtk_ccci_state {
 	MTK_CCCI_OFF,
 	MTK_CCCI_STARTING,
 	MTK_CCCI_HANDSHAKE1,	/* the modem runs and has sent its first message */
+	MTK_CCCI_READY,		/* it has started completely */
 	MTK_CCCI_PARTIAL,	/* stopped on purpose after an early step */
 	MTK_CCCI_FAILED,
 	MTK_CCCI_STATES
@@ -44,8 +61,20 @@ enum mtk_ccci_step {
 	STEP_ISOLATE,
 	STEP_PLL,
 	STEP_BOOT,
+	STEP_ANSWER,
 	STEPS
 };
+
+/* The first messages after a start, without what is in them */
+struct mtk_ccci_trace {
+	u16 channel;
+	u16 seq;
+	u32 len;
+	u32 kind;	/* control and system messages: which; files and RPC: the operation */
+	unsigned int ms;
+};
+
+#define MTK_CCCI_TRACES		64
 
 struct mtk_ccci {
 	struct device *dev;
@@ -80,6 +109,14 @@ struct mtk_ccci {
 	u32 boot_status[2];
 	u32 rchnum;
 
+	struct mtk_ccci_ring ring[MTK_CCCI_QUEUES];
+	struct work_struct rx_work;	/* the only reader of the rings */
+	u8 rx_msg[MTK_CCCI_MSG_MAX];
+	unsigned long broken;		/* queues with a damaged ring */
+	spinlock_t tx_lock;		/* the two fields below, writing to the rings */
+	bool tx_on;
+	u16 tx_seq[MTK_CCCI_MSG_CHANNELS];
+
 	spinlock_t irq_lock;		/* the fields below */
 	enum mtk_ccci_state state;
 	struct completion started;
@@ -87,15 +124,23 @@ struct mtk_ccci {
 	unsigned int rejected;
 	unsigned int wdt_count;
 	u8 hs1[MTK_CCCI_HS1_LEN];
+	unsigned int msgs[MTK_CCCI_MSG_CHANNELS];
+	unsigned int traces;
+	struct mtk_ccci_trace trace[MTK_CCCI_TRACES];
+	ktime_t answered;
 };
 
 int mtk_ccci_shm_init(struct mtk_ccci *cc);
 int mtk_ccci_shm_prepare(struct mtk_ccci *cc);
 
+void mtk_ccci_receive(struct mtk_ccci *cc, const void *msg, size_t len);
+
 int mtk_ccci_ccif_init(struct mtk_ccci *cc);
 int mtk_ccci_ccif_start(struct mtk_ccci *cc);
 void mtk_ccci_ccif_stop(struct mtk_ccci *cc);
 u32 mtk_ccci_ccif_pending(struct mtk_ccci *cc);
+void mtk_ccci_ccif_send_query(struct mtk_ccci *cc, const void *msg, size_t len);
+int mtk_ccci_send(struct mtk_ccci *cc, u16 channel, void *msg, size_t len);
 
 int mtk_ccci_power_init(struct mtk_ccci *cc);
 int mtk_ccci_power_on(struct mtk_ccci *cc, enum mtk_ccci_step last);

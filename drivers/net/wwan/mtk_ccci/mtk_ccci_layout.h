@@ -17,6 +17,8 @@ enum mtk_ccci_area_id {
 /* Offsets in the uncached area */
 #define MTK_CCCI_NC_DBG			0x00800
 #define MTK_CCCI_NC_DBG_SIZE		0x02800
+#define MTK_CCCI_NC_RUNTIME		0x0e800
+#define MTK_CCCI_NC_DBM			0x0ff50
 #define MTK_CCCI_NC_RINGS		0x28000
 #define MTK_CCCI_NC_RINGS_SIZE		(721 * SZ_1K)
 #define MTK_CCCI_NC_EXP_RINGS		0xdc400
@@ -33,6 +35,9 @@ struct mtk_ccci_ring_size {
 
 extern const struct mtk_ccci_ring_size mtk_ccci_rings[MTK_CCCI_QUEUES];
 extern const struct mtk_ccci_ring_size mtk_ccci_exp_rings[MTK_CCCI_QUEUES];
+
+/* Shared memory starts here for the modem. */
+#define MTK_CCCI_MODEM_SHARED		0x40000000
 
 int mtk_ccci_area_match(const char *node_name);
 u32 mtk_ccci_nc_modem_addr(phys_addr_t nc_base, u32 offset);

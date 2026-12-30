@@ -23,6 +23,8 @@
 #define CCIF_SRAM_QUERY		(CCIF_SRAM + MTK_CCCI_HS1_LEN)	/* our message */
 #define CCIF_DBG_MAGIC		0x7274626E
 
+#define QUEUE_FILES		4
+
 #define CH_RINGS		GENMASK(14, 0)	/* there is a message in this ring */
 #define CH_SRAM			15		/* there is a message in the SRAM */
 #define CH_CRASH		GENMASK(19, 16)
@@ -35,6 +37,7 @@ static void set_result(struct mtk_ccci *cc, enum mtk_ccci_state state)
 	if (starting || (state == MTK_CCCI_FAILED &&
 			 (cc->state == MTK_CCCI_HANDSHAKE1 || cc->state == MTK_CCCI_READY)))
 		cc->state = state;
+	wake_up_interruptible(&cc->wait);
 	if (starting)
 		complete(&cc->started);
 }
@@ -105,7 +108,7 @@ static int channel_queue(u16 channel)
 	case CH_RPC_TX:
 		return 1;
 	case CH_FILES_TX:
-		return 4;
+		return QUEUE_FILES;
 	case CH_AT_TX:
 		return 5;
 	default:
@@ -147,6 +150,20 @@ int mtk_ccci_send(struct mtk_ccci *cc, u16 channel, void *msg, size_t len)
 	return 0;
 }
 
+/* Files and AT have readers that may be slow. Leave their messages in the ring. */
+static bool queue_ready(struct mtk_ccci *cc, int queue)
+{
+	return queue != QUEUE_FILES || mtk_ccci_files_ready(cc);
+}
+
+/* A reader has room again. */
+void mtk_ccci_kick(struct mtk_ccci *cc)
+{
+	guard(spinlock_irqsave)(&cc->tx_lock);
+	if (cc->tx_on)
+		schedule_work(&cc->rx_work);
+}
+
 static void rx_work(struct work_struct *work)
 {
 	struct mtk_ccci *cc = container_of(work, struct mtk_ccci, rx_work);
@@ -156,10 +173,12 @@ static void rx_work(struct work_struct *work)
 	for (i = 0; i < MTK_CCCI_QUEUES; i++) {
 		if (!cc->ring[i].rx_len || test_bit(i, &cc->broken))
 			continue;
-		while ((len = mtk_ccci_ring_read(&cc->ring[i], cc->rx_msg,
+		len = -ENODATA;
+		while (queue_ready(cc, i) &&
+		       (len = mtk_ccci_ring_read(&cc->ring[i], cc->rx_msg,
 						 sizeof(cc->rx_msg))) > 0)
 			mtk_ccci_receive(cc, cc->rx_msg, len);
-		if (len != -ENODATA) {
+		if (len < 0 && len != -ENODATA) {
 			dev_err(cc->dev, "queue %d is damaged: %zd\n", i, len);
 			__set_bit(i, &cc->broken);
 		}

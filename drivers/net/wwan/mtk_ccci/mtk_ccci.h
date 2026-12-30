@@ -5,9 +5,12 @@
 #include <linux/clk.h>
 #include <linux/completion.h>
 #include <linux/ktime.h>
+#include <linux/miscdevice.h>
 #include <linux/mutex.h>
+#include <linux/skbuff.h>
 #include <linux/spinlock.h>
 #include <linux/types.h>
+#include <linux/wait.h>
 #include <linux/workqueue.h>
 
 #include "mtk_ccci_layout.h"
@@ -117,6 +120,11 @@ struct mtk_ccci {
 	bool tx_on;
 	u16 tx_seq[MTK_CCCI_MSG_CHANNELS];
 
+	struct miscdevice files;
+	unsigned long files_open;	/* bit 0 */
+	struct sk_buff_head files_rx;
+	wait_queue_head_t wait;		/* for a message or another state */
+
 	spinlock_t irq_lock;		/* the fields below */
 	enum mtk_ccci_state state;
 	struct completion started;
@@ -141,6 +149,15 @@ void mtk_ccci_ccif_stop(struct mtk_ccci *cc);
 u32 mtk_ccci_ccif_pending(struct mtk_ccci *cc);
 void mtk_ccci_ccif_send_query(struct mtk_ccci *cc, const void *msg, size_t len);
 int mtk_ccci_send(struct mtk_ccci *cc, u16 channel, void *msg, size_t len);
+
+int mtk_ccci_start(struct mtk_ccci *cc);
+void mtk_ccci_stop(struct mtk_ccci *cc);
+void mtk_ccci_kick(struct mtk_ccci *cc);
+
+int mtk_ccci_files_init(struct mtk_ccci *cc);
+void mtk_ccci_files_exit(struct mtk_ccci *cc);
+bool mtk_ccci_files_ready(struct mtk_ccci *cc);
+void mtk_ccci_files_receive(struct mtk_ccci *cc, const void *msg, size_t len);
 
 int mtk_ccci_power_init(struct mtk_ccci *cc);
 int mtk_ccci_power_on(struct mtk_ccci *cc, enum mtk_ccci_step last);

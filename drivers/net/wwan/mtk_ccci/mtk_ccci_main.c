@@ -42,8 +42,9 @@ static enum mtk_ccci_state get_state(struct mtk_ccci *cc)
 
 static void set_state(struct mtk_ccci *cc, enum mtk_ccci_state state)
 {
-	guard(spinlock_irqsave)(&cc->irq_lock);
-	cc->state = state;
+	scoped_guard(spinlock_irqsave, &cc->irq_lock)
+		cc->state = state;
+	wake_up_interruptible(&cc->wait);
 }
 
 static void stop_modem(struct mtk_ccci *cc, enum mtk_ccci_state state)
@@ -139,6 +140,10 @@ void mtk_ccci_receive(struct mtk_ccci *cc, const void *msg, size_t len)
 		answer_rpc(cc, msg, len);
 		return;
 	}
+	if (le16_to_cpu(hdr->channel) == CH_FILES_RX) {
+		mtk_ccci_files_receive(cc, msg, len);
+		return;
+	}
 	if (!mtk_ccci_is_hs2(msg, len))
 		return;
 	guard(spinlock_irqsave)(&cc->irq_lock);
@@ -146,9 +151,8 @@ void mtk_ccci_receive(struct mtk_ccci *cc, const void *msg, size_t len)
 		cc->state = MTK_CCCI_READY;
 }
 
-static int start_modem(struct mtk_ccci *cc)
+static int start_modem(struct mtk_ccci *cc, enum mtk_ccci_step last)
 {
-	enum mtk_ccci_step last = clamp_t(unsigned int, last_step, STEP_MAILBOX, STEP_ANSWER);
 	ktime_t begin = ktime_get();
 	int ret;
 
@@ -207,6 +211,25 @@ static int start_modem(struct mtk_ccci *cc)
 	return ret;
 }
 
+/* The program that answers for files has come or gone. */
+int mtk_ccci_start(struct mtk_ccci *cc)
+{
+	int ret;
+
+	ret = mutex_lock_interruptible(&cc->lock);
+	if (ret)
+		return ret;
+	ret = start_modem(cc, STEP_ANSWER);
+	mutex_unlock(&cc->lock);
+	return ret;
+}
+
+void mtk_ccci_stop(struct mtk_ccci *cc)
+{
+	guard(mutex)(&cc->lock);
+	stop_modem(cc, MTK_CCCI_OFF);
+}
+
 static int power_show(struct seq_file *s, void *unused)
 {
 	seq_printf(s, "%s\n", state_names[get_state(s->private)]);
@@ -231,7 +254,8 @@ static ssize_t power_write(struct file *file, const char __user *buf, size_t len
 	if (ret)
 		return ret;
 	if (on)
-		ret = start_modem(cc);
+		ret = start_modem(cc, clamp_t(unsigned int, last_step, STEP_MAILBOX,
+					      STEP_ANSWER));
 	else
 		stop_modem(cc, MTK_CCCI_OFF);
 	mutex_unlock(&cc->lock);
@@ -391,6 +415,7 @@ static int mtk_ccci_probe(struct platform_device *pdev)
 	mutex_init(&cc->lock);
 	spin_lock_init(&cc->irq_lock);
 	init_completion(&cc->started);
+	init_waitqueue_head(&cc->wait);
 	platform_set_drvdata(pdev, cc);
 
 	ret = mtk_ccci_shm_init(cc);
@@ -403,6 +428,10 @@ static int mtk_ccci_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
+	ret = mtk_ccci_files_init(cc);
+	if (ret)
+		return dev_err_probe(cc->dev, ret, "cannot make the file device\n");
+
 	cc->debugfs = debugfs_create_dir("mtk_ccci", NULL);
 	debugfs_create_file("layout", 0400, cc->debugfs, cc, &layout_fops);
 	debugfs_create_file("power", 0600, cc->debugfs, cc, &power_fops);
@@ -414,6 +443,7 @@ static void mtk_ccci_remove(struct platform_device *pdev)
 {
 	struct mtk_ccci *cc = platform_get_drvdata(pdev);
 
+	mtk_ccci_files_exit(cc);
 	debugfs_remove_recursive(cc->debugfs);
 	stop_modem(cc, MTK_CCCI_OFF);
 }
@@ -439,6 +469,8 @@ static struct platform_driver mtk_ccci_driver = {
 	.driver = {
 		.name = "mtk_ccci",
 		.of_match_table = mtk_ccci_of_match,
+		/* The file device and its users would outlive the driver. */
+		.suppress_bind_attrs = true,
 		.pm = pm_sleep_ptr(&mtk_ccci_pm_ops),
 	},
 };

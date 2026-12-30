@@ -339,6 +339,7 @@ static irqreturn_t wdt_irq(int irq, void *data)
 	if (cc->state == MTK_CCCI_STARTING || cc->state == MTK_CCCI_HANDSHAKE1 ||
 	    cc->state == MTK_CCCI_READY)
 		cc->state = MTK_CCCI_FAILED;
+	wake_up_interruptible(&cc->wait);
 	return IRQ_HANDLED;
 }
 

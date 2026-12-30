@@ -13,7 +13,7 @@ description:
   The SoC contains a cellular modem with its own processors. The bootloader
   loads its firmware into reserved memory. The host powers it, sets up its
   clocks and starts it, and then talks to it through shared memory and the CCIF
-  mailbox.
+  mailbox. Mobile data has a DMA engine of its own, CLDMA.
 
 properties:
   compatible:
@@ -28,6 +28,8 @@ properties:
       - description: Modem's watchdog and reset unit
       - description: Modem's PLLs
       - description: Modem's clock switches
+      - description: Data engine, the part that is always on
+      - description: Data engine
 
   reg-names:
     items:
@@ -38,21 +40,25 @@ properties:
       - const: rgu
       - const: pll
       - const: clksw
+      - const: data-ao
+      - const: data
 
   interrupts:
     items:
       - description: Mailbox, messages
       - description: Mailbox, exceptions
       - description: Modem's watchdog
+      - description: Data engine
 
   interrupt-names:
     items:
       - const: ccif0
       - const: ccif1
       - const: wdt
+      - const: data
 
   clocks:
-    maxItems: 8
+    maxItems: 9
 
   clock-names:
     items:
@@ -64,10 +70,19 @@ properties:
       - const: ccif2-md
       - const: md-32k
       - const: md-26m
+      - const: data
 
   resets:
-    description: Resets the mailbox.
-    maxItems: 1
+    items:
+      - description: Mailbox
+      - description: Data engine, the part that is always on
+      - description: Data engine
+
+  reset-names:
+    items:
+      - const: ccif
+      - const: data-ao
+      - const: data
 
   vcore-supply:
     description: SoC core supply, raised while the modem starts.
@@ -108,6 +123,7 @@ required:
   - clocks
   - clock-names
   - resets
+  - reset-names
   - vcore-supply
   - vmodem-supply
   - mediatek,apmixedsys
@@ -133,13 +149,16 @@ examples:
               <0x20000000 0x1000>,
               <0x200f0000 0x1000>,
               <0x20140000 0x1000>,
-              <0x20150000 0x1000>;
+              <0x20150000 0x1000>,
+              <0x10014000 0x1000>,
+              <0x1021b000 0x1000>;
         reg-names = "ccif-ap", "ccif-md", "boot-status", "core",
-                    "rgu", "pll", "clksw";
+                    "rgu", "pll", "clksw", "data-ao", "data";
         interrupts = <GIC_SPI 164 IRQ_TYPE_LEVEL_LOW>,
                      <GIC_SPI 165 IRQ_TYPE_LEVEL_LOW>,
-                     <GIC_SPI 75 IRQ_TYPE_EDGE_FALLING>;
-        interrupt-names = "ccif0", "ccif1", "wdt";
+                     <GIC_SPI 75 IRQ_TYPE_EDGE_FALLING>,
+                     <GIC_SPI 180 IRQ_TYPE_LEVEL_HIGH>;
+        interrupt-names = "ccif0", "ccif1", "wdt", "data";
         clocks = <&infracfg_ao CLK_INFRA_CCIF_AP>,
                  <&infracfg_ao CLK_INFRA_CCIF_MD>,
                  <&infracfg_ao CLK_INFRA_CCIF1_AP>,
@@ -147,10 +166,15 @@ examples:
                  <&infracfg_ao CLK_INFRA_CCIF2_AP>,
                  <&infracfg_ao CLK_INFRA_CCIF2_MD>,
                  <&topckgen CLK_TOP_MD_32K>,
-                 <&topckgen CLK_TOP_MD_26M>;
+                 <&topckgen CLK_TOP_MD_26M>,
+                 <&infracfg_ao CLK_INFRA_CLDMA_BCLK>;
         clock-names = "ccif-ap", "ccif-md", "ccif1-ap", "ccif1-md",
-                      "ccif2-ap", "ccif2-md", "md-32k", "md-26m";
-        resets = <&infracfg_ao MT6768_INFRA_RST3_AP_MD_CCIF_SWRST>;
+                      "ccif2-ap", "ccif2-md", "md-32k", "md-26m",
+                      "data";
+        resets = <&infracfg_ao MT6768_INFRA_RST3_AP_MD_CCIF_SWRST>,
+                 <&infracfg_ao MT6768_INFRA_RST2_CLDMA_AO_SWRST>,
+                 <&infracfg_ao MT6768_INFRA_RST3_CLDMA_PD_SWRST>;
+        reset-names = "ccif", "data-ao", "data";
         vcore-supply = <&dvfsrc_vcore>;
         vmodem-supply = <&mt6358_vmodem_reg>;
         mediatek,apmixedsys = <&apmixedsys>;

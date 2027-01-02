@@ -210,43 +210,53 @@ static int csot_unprepare(struct drm_panel *panel)
 }
 
 /*
- * 60 Hz. The vendor's 90 and 120 Hz modes differ only in the front porch.
+ * The refresh rates differ only in the vertical front porch, as in the
+ * vendor's driver; the panel needs no commands for them.
  * The vendor runs the link at 1254 Mbit/s per lane (pll_clk 627) and
  * widens the horizontal front porch to suit; mtk_dsi derives the link rate
- * from the pixel clock, so this mode does both. With the vendor's 186919 kHz
+ * from the pixel clock, so these modes do both. With the vendor's 186919 kHz
  * and htotal 780 the blanking cannot hold the per-line HS/LP switch and the
- * panel runs at about 54.5 Hz.
+ * panel runs at about 54.5 Hz instead of 60.
  */
-static const struct drm_display_mode csot_mode = {
-	.clock = 209000,
-	.hdisplay = 720,
-	.hsync_start = 840,
-	.hsync_end = 844,
-	.htotal = 872,
-	.vdisplay = 1640,
-	.vsync_start = 3968,
-	.vsync_end = 3970,
-	.vtotal = 3994,
-	.width_mm = 70,
-	.height_mm = 160,
+#define CSOT_MODE(_vfp, _type)				\
+	.clock = 209000,				\
+	.hdisplay = 720,				\
+	.hsync_start = 720 + 120,			\
+	.hsync_end = 720 + 120 + 4,			\
+	.htotal = 720 + 120 + 4 + 28,			\
+	.vdisplay = 1640,				\
+	.vsync_start = 1640 + (_vfp),			\
+	.vsync_end = 1640 + (_vfp) + 2,			\
+	.vtotal = 1640 + (_vfp) + 2 + 24,		\
+	.width_mm = 70,					\
+	.height_mm = 160,				\
+	.type = DRM_MODE_TYPE_DRIVER | (_type)
+
+static const struct drm_display_mode csot_modes[] = {
+	{ CSOT_MODE(331, DRM_MODE_TYPE_PREFERRED) },	/* 120 Hz */
+	{ CSOT_MODE(996, 0) },				/* 90 Hz */
+	{ CSOT_MODE(2328, 0) },				/* 60 Hz */
 };
 
 static int csot_get_modes(struct drm_panel *panel,
 			  struct drm_connector *connector)
 {
 	struct drm_display_mode *mode;
+	int i;
 
-	mode = drm_mode_duplicate(connector->dev, &csot_mode);
-	if (!mode)
-		return -ENOMEM;
+	for (i = 0; i < ARRAY_SIZE(csot_modes); i++) {
+		mode = drm_mode_duplicate(connector->dev, &csot_modes[i]);
+		if (!mode)
+			return i ? i : -ENOMEM;
 
-	drm_mode_set_name(mode);
-	mode->type = DRM_MODE_TYPE_DRIVER | DRM_MODE_TYPE_PREFERRED;
-	drm_mode_probed_add(connector, mode);
-	connector->display_info.width_mm = mode->width_mm;
-	connector->display_info.height_mm = mode->height_mm;
+		drm_mode_set_name(mode);
+		drm_mode_probed_add(connector, mode);
+	}
 
-	return 1;
+	connector->display_info.width_mm = csot_modes[0].width_mm;
+	connector->display_info.height_mm = csot_modes[0].height_mm;
+
+	return i;
 }
 
 static const struct drm_panel_funcs csot_funcs = {

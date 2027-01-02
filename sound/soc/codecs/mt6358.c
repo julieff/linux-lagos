@@ -290,8 +290,8 @@ static void headset_volume_ramp(struct mt6358_priv *priv, int from, int to)
 		dev_warn(priv->dev, "%s(), volume index is not valid, from %d, to %d\n",
 			 __func__, from, to);
 
-	dev_info(priv->dev, "%s(), from %d, to %d\n",
-		 __func__, from, to);
+	dev_dbg(priv->dev, "%s(), from %d, to %d\n",
+		__func__, from, to);
 
 	if (to > from)
 		offset = to - from;
@@ -855,8 +855,8 @@ static int mt_aif_in_event(struct snd_soc_dapm_widget *w,
 	struct snd_soc_component *cmpnt = snd_soc_dapm_to_component(w->dapm);
 	struct mt6358_priv *priv = snd_soc_component_get_drvdata(cmpnt);
 
-	dev_info(priv->dev, "%s(), event 0x%x, rate %d\n",
-		 __func__, event, priv->dl_rate);
+	dev_dbg(priv->dev, "%s(), event 0x%x, rate %d\n",
+		__func__, event, priv->dl_rate);
 
 	switch (event) {
 	case SND_SOC_DAPM_PRE_PMU:
@@ -1289,11 +1289,11 @@ static int mt_hp_event(struct snd_soc_dapm_widget *w,
 	unsigned int mux = snd_soc_dapm_kcontrol_get_value(w->kcontrols[0]);
 	int device = DEVICE_HP;
 
-	dev_info(priv->dev, "%s(), event 0x%x, dev_counter[DEV_HP] %d, mux %u\n",
-		 __func__,
-		 event,
-		 priv->dev_counter[device],
-		 mux);
+	dev_dbg(priv->dev, "%s(), event 0x%x, dev_counter[DEV_HP] %d, mux %u\n",
+		__func__,
+		event,
+		priv->dev_counter[device],
+		mux);
 
 	switch (event) {
 	case SND_SOC_DAPM_PRE_PMU:
@@ -1345,10 +1345,10 @@ static int mt_rcv_event(struct snd_soc_dapm_widget *w,
 	struct snd_soc_component *cmpnt = snd_soc_dapm_to_component(w->dapm);
 	struct mt6358_priv *priv = snd_soc_component_get_drvdata(cmpnt);
 
-	dev_info(priv->dev, "%s(), event 0x%x, mux %u\n",
-		 __func__,
-		 event,
-		 snd_soc_dapm_kcontrol_get_value(w->kcontrols[0]));
+	dev_dbg(priv->dev, "%s(), event 0x%x, mux %u\n",
+		__func__,
+		event,
+		snd_soc_dapm_kcontrol_get_value(w->kcontrols[0]));
 
 	switch (event) {
 	case SND_SOC_DAPM_PRE_PMU:
@@ -1546,8 +1546,8 @@ static int mt6358_amic_enable(struct mt6358_priv *priv)
 	unsigned int mux_pga_l = priv->mux_select[MUX_PGA_L];
 	unsigned int mux_pga_r = priv->mux_select[MUX_PGA_R];
 
-	dev_info(priv->dev, "%s(), mux, mic %u, pga l %u, pga r %u\n",
-		 __func__, mic_type, mux_pga_l, mux_pga_r);
+	dev_dbg(priv->dev, "%s(), mux, mic %u, pga l %u, pga r %u\n",
+		__func__, mic_type, mux_pga_l, mux_pga_r);
 
 	if (IS_DCC_BASE(mic_type)) {
 		/* DCC 50k CLK (from 26M) */
@@ -1693,8 +1693,8 @@ static void mt6358_amic_disable(struct mt6358_priv *priv)
 	unsigned int mux_pga_l = priv->mux_select[MUX_PGA_L];
 	unsigned int mux_pga_r = priv->mux_select[MUX_PGA_R];
 
-	dev_info(priv->dev, "%s(), mux, mic %u, pga l %u, pga r %u\n",
-		 __func__, mic_type, mux_pga_l, mux_pga_r);
+	dev_dbg(priv->dev, "%s(), mux, mic %u, pga l %u, pga r %u\n",
+		__func__, mic_type, mux_pga_l, mux_pga_r);
 
 	/* UL turn off */
 	regmap_update_bits(priv->regmap, MT6358_AFE_UL_SRC_CON0_L,
@@ -1753,8 +1753,6 @@ static void mt6358_amic_disable(struct mt6358_priv *priv)
 
 static int mt6358_dmic_enable(struct mt6358_priv *priv)
 {
-	dev_info(priv->dev, "%s()\n", __func__);
-
 	/* mic bias */
 	/* Enable MICBIAS0, MISBIAS0 = 1P9V */
 	regmap_write(priv->regmap, MT6358_AUDENC_ANA_CON9, 0x0021);
@@ -1786,8 +1784,6 @@ static int mt6358_dmic_enable(struct mt6358_priv *priv)
 
 static void mt6358_dmic_disable(struct mt6358_priv *priv)
 {
-	dev_info(priv->dev, "%s()\n", __func__);
-
 	/* UL turn off */
 	regmap_update_bits(priv->regmap, MT6358_AFE_UL_SRC_CON0_L,
 			   0x0003, 0x0000);
@@ -2255,11 +2251,11 @@ static int mt6358_codec_dai_hw_params(struct snd_pcm_substream *substream,
 	struct mt6358_priv *priv = snd_soc_component_get_drvdata(cmpnt);
 	unsigned int rate = params_rate(params);
 
-	dev_info(priv->dev, "%s(), substream->stream %d, rate %d, number %d\n",
-		 __func__,
-		 substream->stream,
-		 rate,
-		 substream->number);
+	dev_dbg(priv->dev, "%s(), substream->stream %d, rate %d, number %d\n",
+		__func__,
+		substream->stream,
+		rate,
+		substream->number);
 
 	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK)
 		priv->dl_rate = rate;
@@ -2412,8 +2408,8 @@ static int mt6358_platform_driver_probe(struct platform_device *pdev)
 
 	mt6358_parse_dt(priv);
 
-	dev_info(priv->dev, "%s(), dev name %s\n",
-		 __func__, dev_name(&pdev->dev));
+	dev_dbg(priv->dev, "%s(), dev name %s\n",
+		__func__, dev_name(&pdev->dev));
 
 	return devm_snd_soc_register_component(&pdev->dev,
 				      &mt6358_soc_component_driver,

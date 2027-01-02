@@ -261,6 +261,14 @@ void mtk_ovl_start(struct device *dev)
 {
 	struct mtk_disp_ovl *ovl = dev_get_drvdata(dev);
 
+	/*
+	 * The bootloader may leave the interrupt enabled. Only the first
+	 * component of a path reports vblanks, and mtk_ovl_enable_vblank()
+	 * enables it there; from a second OVL every frame would count twice.
+	 */
+	writel_relaxed(0x0, ovl->regs + DISP_REG_OVL_INTEN);
+	writel(0x0, ovl->regs + DISP_REG_OVL_INTSTA);
+
 	if (ovl->data->smi_id_en) {
 		unsigned int reg;
 

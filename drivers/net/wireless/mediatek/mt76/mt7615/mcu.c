@@ -1309,6 +1309,29 @@ mt6768_mcu_add_sta(struct mt7615_phy *phy, struct ieee80211_vif *vif,
 				 sizeof(req), false);
 }
 
+int mt6768_mcu_set_key(struct mt7615_dev *dev, struct ieee80211_vif *vif,
+		       struct ieee80211_sta *sta,
+		       struct ieee80211_key_conf *key, bool add)
+{
+	struct mt7615_vif *mvif = (struct mt7615_vif *)vif->drv_priv;
+	struct mt7615_sta *msta = sta ? (struct mt7615_sta *)sta->drv_priv :
+				  &mvif->sta;
+	struct mt6768_key_req req = {
+		.bss_idx = mvif->mt76.idx,
+		.wlan_idx = msta->wcid.idx,
+		.mfp = add && sta && sta->mfp,
+	};
+	int err;
+
+	memcpy(req.addr, sta ? sta->addr : vif->bss_conf.bssid, ETH_ALEN);
+	mt6768_key_fill(&req, key, add);
+	err = mt76_mcu_send_msg(&dev->mt76, MCU_CE_CMD(SET_KEY), &req,
+				sizeof(req), false);
+	memzero_explicit(&req, sizeof(req));
+
+	return err;
+}
+
 /*
  * On its own the firmware switches the MAC off whenever it sees no use for
  * it. The registers then read 0, and what is written to them is lost.

@@ -340,6 +340,21 @@ out:
 }
 EXPORT_SYMBOL_GPL(mt7615_set_channel);
 
+/*
+ * MT6768's firmware negotiates the aggregation. With protected management
+ * frames it can only do so if it knows of the protection, which it learns with
+ * the keys. It writes them into the station table by itself, and has to be
+ * told when they go: it would take the next network for a protected one.
+ */
+static bool mt6768_firmware_key(struct mt7615_dev *dev,
+				struct ieee80211_vif *vif,
+				struct ieee80211_key_conf *key)
+{
+	return is_mt6768(dev) && vif->type == NL80211_IFTYPE_STATION &&
+	       (key->cipher == WLAN_CIPHER_SUITE_CCMP ||
+		key->cipher == WLAN_CIPHER_SUITE_AES_CMAC);
+}
+
 static int mt7615_set_key(struct ieee80211_hw *hw, enum set_key_cmd cmd,
 			  struct ieee80211_vif *vif, struct ieee80211_sta *sta,
 			  struct ieee80211_key_conf *key)
@@ -392,13 +407,19 @@ static int mt7615_set_key(struct ieee80211_hw *hw, enum set_key_cmd cmd,
 	if (cmd == SET_KEY)
 		*wcid_keyidx = idx;
 	else {
-		if (idx == *wcid_keyidx)
+		if (idx == *wcid_keyidx) {
 			*wcid_keyidx = -1;
+			if (mt6768_firmware_key(dev, vif, key))
+				err = mt6768_mcu_set_key(dev, vif, sta, key,
+							 false);
+		}
 		goto out;
 	}
 
 	mt76_wcid_key_setup(&dev->mt76, wcid, key);
-	if (mt76_is_mmio(&dev->mt76))
+	if (mt6768_firmware_key(dev, vif, key))
+		err = mt6768_mcu_set_key(dev, vif, sta, key, true);
+	else if (mt76_is_mmio(&dev->mt76))
 		err = mt7615_mac_wtbl_set_key(dev, wcid, key);
 	else
 		err = __mt7615_mac_wtbl_set_key(dev, wcid, key);

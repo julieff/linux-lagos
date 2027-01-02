@@ -246,29 +246,53 @@ static void mt7615_mac_fill_tm_rx(struct mt7615_phy *phy, __le32 *rxv)
 }
 
 /* The HW does not translate the mac header to 802.3 for mesh point */
-static int mt7615_reverse_frag0_hdr_trans(struct sk_buff *skb, u16 hdr_gap)
+static int mt7615_reverse_hdr_trans(struct mt7615_dev *dev,
+				    struct sk_buff *skb, u16 hdr_gap)
 {
 	struct mt76_rx_status *status = (struct mt76_rx_status *)skb->cb;
 	struct ethhdr *eth_hdr = (struct ethhdr *)(skb->data + hdr_gap);
 	struct mt7615_sta *msta = (struct mt7615_sta *)status->wcid;
 	__le32 *rxd = (__le32 *)skb->data;
-	struct ieee80211_sta *sta;
 	struct ieee80211_vif *vif;
 	struct ieee80211_hdr hdr;
 	u16 frame_control;
+	bool unicast;
+	const u8 *ta;
 
-	if (le32_get_bits(rxd[1], MT_RXD1_NORMAL_ADDR_TYPE) !=
-	    MT_RXD1_NORMAL_U2M)
-		return -EINVAL;
+	unicast = (le32_to_cpu(rxd[1]) & MT_RXD1_NORMAL_ADDR_TYPE) ==
+		  MT_RXD1_NORMAL_U2M;
 
 	if (!(le32_to_cpu(rxd[0]) & MT_RXD0_NORMAL_GROUP_4))
 		return -EINVAL;
 
-	if (!msta || !msta->vif)
-		return -EINVAL;
+	if (unicast) {
+		if (!msta || !msta->vif)
+			return -EINVAL;
 
-	sta = container_of((void *)msta, struct ieee80211_sta, drv_priv);
-	vif = container_of((void *)msta->vif, struct ieee80211_vif, drv_priv);
+		vif = container_of((void *)msta->vif, struct ieee80211_vif,
+				   drv_priv);
+		ta = container_of((void *)msta, struct ieee80211_sta,
+				  drv_priv)->addr;
+	} else {
+		int idx = le32_get_bits(rxd[2], MT_RXD2_NORMAL_WLAN_IDX);
+		struct mt76_wcid *wcid = mt76_wcid_ptr(dev, idx);
+		struct mt7615_vif *mvif;
+
+		/* from the access point, with the entry of the interface */
+		if (idx < MT7615_WTBL_STA || !wcid)
+			return -EINVAL;
+
+		/* others in the network could forge one that is for us only */
+		if (!is_multicast_ether_addr(eth_hdr->h_dest))
+			return -EINVAL;
+
+		mvif = container_of(wcid, struct mt7615_vif, sta.wcid);
+		vif = container_of((void *)mvif, struct ieee80211_vif,
+				   drv_priv);
+		if (vif->type != NL80211_IFTYPE_STATION)
+			return -EINVAL;
+		ta = vif->bss_conf.bssid;
+	}
 
 	/* store the info from RXD and ethhdr to avoid being overridden */
 	frame_control = le32_get_bits(rxd[4], MT_RXD4_FRAME_CONTROL);
@@ -276,8 +300,8 @@ static int mt7615_reverse_frag0_hdr_trans(struct sk_buff *skb, u16 hdr_gap)
 	hdr.seq_ctrl = cpu_to_le16(le32_get_bits(rxd[6], MT_RXD6_SEQ_CTRL));
 	hdr.duration_id = 0;
 
-	ether_addr_copy(hdr.addr1, vif->addr);
-	ether_addr_copy(hdr.addr2, sta->addr);
+	ether_addr_copy(hdr.addr1, unicast ? vif->addr : eth_hdr->h_dest);
+	ether_addr_copy(hdr.addr2, ta);
 	switch (frame_control & (IEEE80211_FCTL_TODS |
 				 IEEE80211_FCTL_FROMDS)) {
 	case 0:
@@ -589,8 +613,13 @@ static int mt7615_mac_fill_rx(struct mt7615_dev *dev, struct sk_buff *skb)
 	}
 
 	hdr_gap = (u8 *)rxd - skb->data + 2 * remove_pad;
-	if (hdr_trans && ieee80211_has_morefrags(fc)) {
-		if (mt7615_reverse_frag0_hdr_trans(skb, hdr_gap))
+	/*
+	 * mac80211 takes Ethernet frames from a known station only. MT6768
+	 * also converts frames to a group once its firmware has the key.
+	 */
+	if (hdr_trans && (ieee80211_has_morefrags(fc) ||
+			  (is_mt6768(dev) && !unicast))) {
+		if (mt7615_reverse_hdr_trans(dev, skb, hdr_gap))
 			return -EINVAL;
 		hdr_trans = false;
 	} else {

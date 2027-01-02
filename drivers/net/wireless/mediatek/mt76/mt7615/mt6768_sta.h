@@ -240,6 +240,45 @@ static inline void mt6768_sta_fill(struct mt6768_sta_req *req,
 	}
 }
 
+#define MT6768_KEY_CCMP		4
+#define MT6768_KEY_BIP		6
+
+/* A key that the firmware puts into the station table */
+struct mt6768_key_req {
+	u8 add;
+	u8 tx;
+	u8 pairwise;
+	u8 authenticator;
+	u8 addr[ETH_ALEN];
+	u8 bss_idx;
+	u8 cipher;
+	u8 key_idx;
+	u8 key_len;
+	u8 wlan_idx;
+	u8 mfp;			/* are management frames encrypted, too? */
+	u8 key[32];
+	u8 rsc[16];
+} __packed;
+
+static inline void mt6768_key_fill(struct mt6768_key_req *req,
+				   const struct ieee80211_key_conf *key,
+				   bool add)
+{
+	bool pairwise = key->flags & IEEE80211_KEY_FLAG_PAIRWISE;
+
+	req->pairwise = pairwise;
+	req->key_idx = key->keyidx;
+	if (!add)
+		return;
+
+	req->add = 1;
+	req->tx = pairwise;
+	req->cipher = key->cipher == WLAN_CIPHER_SUITE_AES_CMAC ?
+		      MT6768_KEY_BIP : MT6768_KEY_CCMP;
+	req->key_len = key->keylen;
+	memcpy(req->key, key->key, min_t(size_t, key->keylen, sizeof(req->key)));
+}
+
 /* The firmware has agreed to receive aggregates from a peer. */
 struct mt6768_rx_addba {
 	u8 sta_idx;

@@ -36,6 +36,70 @@ static void sta_layout(struct kunit *test)
 	AT(tx_amsdu, 128);
 }
 
+/* The keys of a network, and their removal */
+static void key_command(struct kunit *test)
+{
+	static const u8 secret[WLAN_KEY_LEN_CCMP] = { 0xa0, 0xa1, [15] = 0xaf };
+	struct ieee80211_key_conf *key;
+	struct mt6768_key_req req = {};
+
+	KUNIT_EXPECT_EQ(test, sizeof(req), 64);
+	KUNIT_EXPECT_EQ(test, offsetof(struct mt6768_key_req, addr), 4);
+	KUNIT_EXPECT_EQ(test, offsetof(struct mt6768_key_req, bss_idx), 10);
+	KUNIT_EXPECT_EQ(test, offsetof(struct mt6768_key_req, wlan_idx), 14);
+	KUNIT_EXPECT_EQ(test, offsetof(struct mt6768_key_req, mfp), 15);
+	KUNIT_EXPECT_EQ(test, offsetof(struct mt6768_key_req, key), 16);
+
+	key = kunit_kzalloc(test, struct_size(key, key, sizeof(secret)),
+			    GFP_KERNEL);
+	KUNIT_ASSERT_NOT_NULL(test, key);
+	key->cipher = WLAN_CIPHER_SUITE_CCMP;
+	key->keyidx = 1;
+	key->flags = IEEE80211_KEY_FLAG_PAIRWISE;
+	key->keylen = sizeof(secret);
+	memcpy(key->key, secret, sizeof(secret));
+
+	mt6768_key_fill(&req, key, true);
+	KUNIT_EXPECT_EQ(test, req.add, 1);
+	KUNIT_EXPECT_EQ(test, req.tx, 1);
+	KUNIT_EXPECT_EQ(test, req.pairwise, 1);
+	KUNIT_EXPECT_EQ(test, req.authenticator, 0);
+	KUNIT_EXPECT_EQ(test, req.cipher, 4);
+	KUNIT_EXPECT_EQ(test, req.key_idx, 1);
+	KUNIT_EXPECT_EQ(test, req.key_len, 16);
+	KUNIT_EXPECT_MEMEQ(test, req.key, secret, sizeof(secret));
+	KUNIT_EXPECT_EQ(test, req.key[16], 0);
+
+	/* the key of the group's management frames */
+	memset(&req, 0, sizeof(req));
+	key->cipher = WLAN_CIPHER_SUITE_AES_CMAC;
+	key->keyidx = 4;
+	key->flags = 0;
+	mt6768_key_fill(&req, key, true);
+	KUNIT_EXPECT_EQ(test, req.add, 1);
+	KUNIT_EXPECT_EQ(test, req.tx, 0);
+	KUNIT_EXPECT_EQ(test, req.pairwise, 0);
+	KUNIT_EXPECT_EQ(test, req.cipher, 6);
+	KUNIT_EXPECT_EQ(test, req.key_idx, 4);
+
+	/* and its removal, which does not need the key itself */
+	memset(&req, 0, sizeof(req));
+	mt6768_key_fill(&req, key, false);
+	KUNIT_EXPECT_EQ(test, req.add, 0);
+	KUNIT_EXPECT_EQ(test, req.key_idx, 4);
+	KUNIT_EXPECT_EQ(test, req.key_len, 0);
+	KUNIT_EXPECT_EQ(test, req.key[0], 0);
+
+	/* the key of the group's data */
+	memset(&req, 0, sizeof(req));
+	key->cipher = WLAN_CIPHER_SUITE_CCMP;
+	key->keyidx = 2;
+	mt6768_key_fill(&req, key, true);
+	KUNIT_EXPECT_EQ(test, req.tx, 0);
+	KUNIT_EXPECT_EQ(test, req.pairwise, 0);
+	KUNIT_EXPECT_EQ(test, req.cipher, 4);
+}
+
 /* An access point that only knows the rates of 802.11b and g */
 static void sta_2ghz_legacy(struct kunit *test)
 {
@@ -223,6 +287,7 @@ static void rx_addba(struct kunit *test)
 
 static struct kunit_case mt6768_sta_cases[] = {
 	KUNIT_CASE(sta_layout),
+	KUNIT_CASE(key_command),
 	KUNIT_CASE(sta_2ghz_legacy),
 	KUNIT_CASE(sta_2ghz_cck),
 	KUNIT_CASE(sta_5ghz_vht),

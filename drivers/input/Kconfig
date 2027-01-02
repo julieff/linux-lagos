@@ -25,6 +25,19 @@ config INPUT
 
 if INPUT
 
+config INPUT_BOOST
+	bool "Full CPU and GPU speed while a touchscreen is used"
+	depends on INPUT=y && CPU_FREQ && PM && OF
+	help
+	  Say Y here to raise the CPU and Mali Bifrost GPU frequencies to
+	  their maximum with the first touch, and until shortly after the
+	  last one. This avoids dropped frames at the start of animations,
+	  at the cost of some power. Thermal limits are respected.
+
+	  The time is set with the parameter input_boost.hold_ms.
+
+	  If in doubt, say N.
+
 config INPUT_LEDS
 	tristate "Export input device LEDs in sysfs"
 	depends on LEDS_CLASS

@@ -1322,10 +1322,10 @@ static inline void svs_init01_isr_handler(struct svs_platform *svsp,
 	struct svs_bank *svsb = &svsp->banks[bank_idx];
 	u32 val;
 
-	dev_info(svsb->dev, "%s: VDN74~30:0x%08x~0x%08x, DC:0x%08x\n",
-		 __func__, svs_readl_relaxed(svsp, VDESIGN74),
-		 svs_readl_relaxed(svsp, VDESIGN30),
-		 svs_readl_relaxed(svsp, DCVALUES));
+	dev_dbg(svsb->dev, "%s: VDN74~30:0x%08x~0x%08x, DC:0x%08x\n",
+		__func__, svs_readl_relaxed(svsp, VDESIGN74),
+		svs_readl_relaxed(svsp, VDESIGN30),
+		svs_readl_relaxed(svsp, DCVALUES));
 
 	svs_save_bank_register_data(svsp, bank_idx, SVSB_PHASE_INIT01);
 
@@ -1351,10 +1351,10 @@ static inline void svs_init02_isr_handler(struct svs_platform *svsp,
 	struct svs_bank *svsb = &svsp->banks[bank_idx];
 	const struct svs_bank_pdata *bdata = &svsb->pdata;
 
-	dev_info(svsb->dev, "%s: VOP74~30:0x%08x~0x%08x, DC:0x%08x\n",
-		 __func__, svs_readl_relaxed(svsp, VOP74),
-		 svs_readl_relaxed(svsp, VOP30),
-		 svs_readl_relaxed(svsp, DCVALUES));
+	dev_dbg(svsb->dev, "%s: VOP74~30:0x%08x~0x%08x, DC:0x%08x\n",
+		__func__, svs_readl_relaxed(svsp, VOP74),
+		svs_readl_relaxed(svsp, VOP30),
+		svs_readl_relaxed(svsp, DCVALUES));
 
 	svs_save_bank_register_data(svsp, bank_idx, SVSB_PHASE_INIT02);
 
@@ -1978,8 +1978,8 @@ static bool svs_mt6768_efuse_parsing(struct svs_platform *svsp,
 
 	for (i = 0; i < svsp->efuse_max; i++)
 		if (svsp->efuse[i])
-			dev_info(svsp->dev, "M_HW_RES%d: 0x%08x\n",
-				 i, svsp->efuse[i]);
+			dev_dbg(svsp->dev, "M_HW_RES%d: 0x%08x\n",
+				i, svsp->efuse[i]);
 
 	if (!svsp->efuse[0]) {
 		dev_notice(svsp->dev, "svs_efuse[0] = 0x0?\n");
@@ -2151,8 +2151,8 @@ static bool svs_mt8183_efuse_parsing(struct svs_platform *svsp,
 
 	for (i = 0; i < svsp->efuse_max; i++)
 		if (svsp->efuse[i])
-			dev_info(svsp->dev, "M_HW_RES%d: 0x%08x\n",
-				 i, svsp->efuse[i]);
+			dev_dbg(svsp->dev, "M_HW_RES%d: 0x%08x\n",
+				i, svsp->efuse[i]);
 
 	if (!svsp->efuse[2]) {
 		dev_notice(svsp->dev, "svs_efuse[2] = 0x0?\n");
